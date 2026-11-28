@@ -215,4 +215,10 @@ describe("the single-company-risk bands", () => {
     expect(bandFor(45).colour).toBe("Yellow");
     expect(bandFor(45).label).toBe("Moderate");
   });
+
+  it("excludes negative short rows from top10WeightPct when fewer than 10 companies exist (F08)", () => {
+    expect(
+      top10WeightPct([row("A", 0.6), row("B", 0.45), row("SHORT", -0.05)]),
+    ).toBeCloseTo(105, 10);
+  });
 });

@@ -205,6 +205,17 @@ describe("mode conversion", () => {
     expect(percent.map((item) => item.amount)).toEqual([3333, 6667]);
     expect(percent.reduce((sum, item) => sum + item.amount, 0)).toBe(10_000);
   });
+
+  it("allocates 3 equal dollar holdings to exactly 10,000 bp without losing 1 bp (F10)", () => {
+    const dollars = [
+      entry("fund", "VOO", 10_000),
+      entry("fund", "QQQ", 10_000),
+      entry("fund", "VTI", 10_000),
+    ];
+    const percent = convertMode("usd", "bp", dollars);
+    expect(percent.map((item) => item.amount)).toEqual([3334, 3333, 3333]);
+    expect(percent.reduce((sum, item) => sum + item.amount, 0)).toBe(10_000);
+  });
 });
 
 describe("small helpers", () => {

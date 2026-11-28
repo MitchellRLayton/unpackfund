@@ -261,6 +261,18 @@ describe("highestOverlap", () => {
     expect(highestOverlap([vti])).toBeNull();
   });
 
+  it("excludes negative short positions from highestOverlap (F08)", () => {
+    const aa = fund("AA", 100, [
+      ["c_x", 6_000],
+      ["c_short", -2_000],
+    ]);
+    const bb = fund("BB", 100, [
+      ["c_x", 5_000],
+      ["c_short", 1_000],
+    ]);
+    expect(highestOverlap([aa, bb])).toEqual({ a: "AA", b: "BB", shared: 0.5 });
+  });
+
   it("mentions the overlapping pair in the answer when it is above half", () => {
     const aa = fund("AA", 100, [
       ["c_x", 6_000],

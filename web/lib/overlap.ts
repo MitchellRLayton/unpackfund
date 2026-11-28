@@ -103,12 +103,16 @@ export function buildOverlap({ a, b }: { a: OverlapSide; b: OverlapSide }): Over
   let sharedCount = 0;
 
   for (const row of byCompany.values()) {
-    const shared = Math.min(row.weightA, row.weightB);
+    // Shorts are excluded from long-only overlap arithmetic (`lookthrough-math-and-qa` §3–4),
+    // keeping `overlap >= 0` and `overlap + onlyA = long resolved weight of A`.
+    const posA = Math.max(0, row.weightA);
+    const posB = Math.max(0, row.weightB);
+    const shared = Math.min(posA, posB);
     overlap += shared;
-    onlyA += Math.max(0, row.weightA - row.weightB);
-    onlyB += Math.max(0, row.weightB - row.weightA);
+    onlyA += Math.max(0, posA - posB);
+    onlyB += Math.max(0, posB - posA);
     row.delta = row.weightA - row.weightB;
-    row.inBoth = row.weightA > 0 && row.weightB > 0;
+    row.inBoth = posA > 0 && posB > 0;
     if (row.inBoth) sharedCount += 1;
   }
 

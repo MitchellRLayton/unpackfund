@@ -486,6 +486,28 @@ describe("direct holdings and cash", () => {
     expect(allIn.metrics.covered_weight_pct).toBeCloseTo(97.8, 10);
   });
 
+  it("merges duplicate share classes inside a single fund into one source entry (F09)", () => {
+    const dualClass = fund({
+      ticker: "VOO",
+      coverage_pct: 100,
+      holdings: [
+        holding("c_goog", 2000, "Alphabet A"),
+        holding("c_goog", 1500, "Alphabet C"),
+        holding("c_other", 6500, "Other"),
+      ],
+    });
+    const ledger = buildLedger({
+      funds: [dualClass],
+      weights: fractions({ VOO: 10000 }),
+    });
+    const goog = ledger.rows.find((row) => row.company_id === "c_goog");
+    expect(goog?.weight).toBeCloseTo(0.35, 12);
+    expect(goog?.sources).toEqual([{ kind: "fund", ref: "VOO", weight: 0.35 }]);
+    // Single fund must never report phantom overlap (`coreDisjoint` > `core`).
+    expect(ledger.effective.coreDisjoint).toBeCloseTo(ledger.effective.core ?? 0, 12);
+    expect(ledger.effective.broadDisjoint).toBeCloseTo(ledger.effective.broad ?? 0, 12);
+  });
+
   it("reports an unallocated remainder instead of inventing a holding", () => {
     // Percent mode with 60% of the portfolio allocated and no cash entry.
     const partial = buildLedger({

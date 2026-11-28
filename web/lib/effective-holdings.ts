@@ -164,8 +164,17 @@ export function effectiveHoldings(input: EffectiveInput): EffectiveHoldings {
   for (const company of input.companies) {
     if (company.weight > 0) {
       positive.push(company.weight);
-      for (const source of company.sources) {
-        if (source.weight > 0) sources.push(source.weight);
+      // When one company mixes long and short sources across funds, scale its positive
+      // sources down to the company's net positive weight so `Σ sourceShares === 1` and
+      // `coreDisjoint` / `broadDisjoint` cannot break below `1`.
+      const posSourceSum = sumAscending(
+        company.sources.map((source) => source.weight).filter((weight) => weight > 0),
+      );
+      if (posSourceSum > 0) {
+        const scale = company.weight / posSourceSum;
+        for (const source of company.sources) {
+          if (source.weight > 0) sources.push(source.weight * scale);
+        }
       }
     } else if (company.weight < 0) {
       negativeWeight += company.weight;

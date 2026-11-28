@@ -143,4 +143,27 @@ describe("buildOverlap", () => {
     expect(result.onlyA).toBeCloseTo(0.3, 10);
     expect(result.ledgerA.unmapped.positions).toBe(1);
   });
+
+  it("excludes negative short positions from overlap and onlyA/onlyB (F08)", () => {
+    const withShort = {
+      funds: [
+        fund({ ticker: "A", holdings: [holding("c_x", 5000), holding("c_s", -2000)] }),
+      ],
+      weightsBp: { A: 10_000 },
+    };
+    const longOnly = {
+      funds: [
+        fund({ ticker: "B", holdings: [holding("c_x", 4000), holding("c_s", 1000)] }),
+      ],
+      weightsBp: { B: 10_000 },
+    };
+    const result = buildOverlap({ a: withShort, b: longOnly });
+    expect(result.overlap).toBeCloseTo(0.4, 10);
+    expect(result.onlyA).toBeCloseTo(0.1, 10);
+    expect(result.onlyB).toBeCloseTo(0.1, 10);
+    expect(result.sharedCount).toBe(1);
+    const shortRow = result.rows.find((r) => r.company_id === "c_s");
+    expect(shortRow?.inBoth).toBe(false);
+    expect(shortRow?.delta).toBeCloseTo(-0.3, 10);
+  });
 });
