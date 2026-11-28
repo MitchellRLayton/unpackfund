@@ -394,3 +394,27 @@ def test_a_browser_object_beside_the_shards_is_not_a_company(
     )
     write_sizes(release_dir, sizes_payload())
     assert validate.validate(release_dir) == 0
+
+
+def test_validate_refuses_non_company_category_with_company_id(tmp_path, document, capsys):
+    def mutate(fund):
+        fund["holdings"].append(
+            {
+                "company_id": "c_0001374310",
+                "name": "CBOE GLOBAL MARKETS, INC.",
+                "ticker": "CBOE",
+                "asset_cat": "derivative",
+                "weight_bp": 100,
+            }
+        )
+        fund["categories"]["derivative"] += 100
+
+    assert validate.validate(corrupt_release(tmp_path, document, mutate)) == 1
+    assert "non_company_mapped" in capsys.readouterr().out
+
+
+def test_validate_min_funds_floor(tmp_path, document, capsys):
+    release_dir = write_release(tmp_path, [document])
+    assert validate.validate(release_dir, min_funds=1) == 0
+    assert validate.validate(release_dir, min_funds=8000) == 1
+    assert "FAIL fund_count" in capsys.readouterr().out

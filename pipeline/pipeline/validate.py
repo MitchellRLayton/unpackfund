@@ -575,6 +575,12 @@ def _check_fund(document: dict, report: Report) -> None:
         if row["asset_cat"] not in COVERED_CATEGORIES | {"cash", "derivative", "other"}:
             report.fail(f"{ticker}.asset_cat", str(row["asset_cat"]))
             break
+        if row["asset_cat"] not in ("equity", "debt") and row.get("company_id") is not None:
+            report.fail(
+                f"{ticker}.non_company_mapped",
+                f"{row.get('name')!r} ({row['asset_cat']}) has company_id {row['company_id']}",
+            )
+            break
 
     # Duplicates.
     seen = [row["company_id"] for row in holdings if row["company_id"]]
@@ -2400,7 +2406,7 @@ def _check_reverse_index(
         )
 
 
-def validate(release_dir: Path) -> int:
+def validate(release_dir: Path, *, min_funds: int = 0) -> int:
     report = Report()
     print(f"validating {release_dir}")
     loaded = _load_release(release_dir, report)
@@ -2408,6 +2414,11 @@ def validate(release_dir: Path) -> int:
         print(f"\n{report.failures} failure(s)")
         return 1
     manifest, funds = loaded
+    if min_funds > 0 and len(funds) < min_funds:
+        report.fail(
+            "fund_count",
+            f"{len(funds):,} funds is below the minimum floor of {min_funds:,}",
+        )
     _check_manifest(manifest, funds, report, release_dir)
     for document in funds:
         _check_fund(document, report)
@@ -2447,6 +2458,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="build the committed fixture release offline and check it (CI form)",
     )
+    parser.add_argument(
+        "--min-funds",
+        type=int,
+        default=0,
+        help="fail if the release contains fewer than N funds (used for full-universe nightly runs)",
+    )
     args = parser.parse_args(argv)
     if args.fixtures:
         from . import fixtures
@@ -2454,12 +2471,12 @@ def main(argv: list[str] | None = None) -> int:
         release_dir = fixtures.write_sample_release(
             Path(__file__).resolve().parents[2] / "artifacts" / "fixtures"
         )
-        return validate(release_dir)
+        return validate(release_dir, min_funds=max(0, args.min_funds))
     release_dir = paths.release_dir(args.release)
     if release_dir is None or not release_dir.exists():
         print(f"FAIL: {args.release} does not exist")
         return 1
-    return validate(release_dir)
+    return validate(release_dir, min_funds=max(0, args.min_funds))
 
 
 if __name__ == "__main__":

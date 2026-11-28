@@ -270,6 +270,7 @@ class IssuerIndex:
                             "name": entity.name,
                             "status": entity.status,
                             "jurisdiction": entity.jurisdiction,
+                            "category": entity.category,
                         }
                         for lei, entity in sorted(self.entities.items())
                     },
@@ -406,21 +407,16 @@ def _iter_xml_records(stream: io.TextIOBase) -> Iterator[dict[str, str]]:
                 yield record
             record = {}
             continue
-        if not record["lei"]:
-            if stripped.startswith("<lei:LEI>"):
-                record["lei"] = _text(line)
-        elif not record["name"]:
-            if "<lei:LegalName" in line:
-                record["name"] = _text(line)
-        elif not record["jurisdiction"]:
-            if "<lei:LegalJurisdiction>" in line:
-                record["jurisdiction"] = _text(line)
-        elif not record["category"]:
-            if "<lei:EntityCategory>" in line:
-                record["category"] = _text(line)
-        elif not record["status"]:
-            if "<lei:EntityStatus>" in line:
-                record["status"] = _text(line)
+        if not record["lei"] and stripped.startswith("<lei:LEI>"):
+            record["lei"] = _text(line)
+        if not record["name"] and "<lei:LegalName" in line:
+            record["name"] = _text(line)
+        if not record["jurisdiction"] and "<lei:LegalJurisdiction>" in line:
+            record["jurisdiction"] = _text(line)
+        if not record["category"] and "<lei:EntityCategory>" in line:
+            record["category"] = _text(line)
+        if not record["status"] and "<lei:EntityStatus>" in line:
+            record["status"] = _text(line)
 
 
 def _text(line: str) -> str:

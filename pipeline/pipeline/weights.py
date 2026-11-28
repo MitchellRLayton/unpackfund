@@ -40,6 +40,11 @@ from .nport import Holding
 BP_PER_UNIT = 10_000
 METRIC_CATEGORIES = classify.COMPANY_CATEGORIES
 STALE_LAG_DAYS = 90
+#: Asset categories eligible to resolve to an operating company (``company_id``).
+#: Cash, derivatives, fund shares, and ``other`` positions must never be attributed
+#: to an operating issuer (e.g. FLEX options resolving to CBOE, MMFs to BMO/JPM/GS,
+#: or held ETFs to an asset manager's stock).
+COMPANY_RESOLVABLE = frozenset({classify.EQUITY, classify.DEBT})
 #: Asset categories the foreign-issuer namespace applies to. Equity only, and on
 #: purpose: the 2026-10-30 measurement that sized this change was of *equity*
 #: issuers (96.6% of the gap, 82.65% carrying an LEI), and a debt row is the
@@ -504,91 +509,96 @@ def build_vector(
             published_fund=bool(fund_leis and holding.lei and holding.lei in fund_leis),
         )
         asset_cats[classification.category] += 1
-        company_id, rung = index.resolve(holding.ticker, holding.name)
-        # How much the filing's name is worth. The ticker rung is the one rung that can
-        # be confidently wrong, and a *weak* corroboration — initials, a short stem, a
-        # shared generic word, no name at all — cannot hold the row against the
-        # identifiers it carries (see the Danieli→DANA case in ``companies.names_agree``).
-        strength = index.corroboration(company_id, rung, holding.name)
-        weak = strength == MATCH_WEAK or _foreign_symbol_collision(
-            holding, rung, strength, index, company_id
-        )
-        ladder_answer = (company_id, rung)
+        company_id: str | None = None
+        rung = RUNG_UNMAPPED
+        weak = False
+        ladder_answer: tuple[str | None, str] = (None, RUNG_UNMAPPED)
         issuer_label: str | None = None
         issuer_row = False
-        if weak:
-            # The row's own identifiers decide; when they say nothing the ladder's
-            # weak answer stands, because nothing better is on offer.
-            stronger = _stronger_identity(
-                holding, index, identity, issuers, classification.category
+        if classification.category in COMPANY_RESOLVABLE:
+            company_id, rung = index.resolve(holding.ticker, holding.name)
+            # How much the filing's name is worth. The ticker rung is the one rung that can
+            # be confidently wrong, and a *weak* corroboration — initials, a short stem, a
+            # shared generic word, no name at all — cannot hold the row against the
+            # identifiers it carries (see the Danieli→DANA case in ``companies.names_agree``).
+            strength = index.corroboration(company_id, rung, holding.name)
+            weak = strength == MATCH_WEAK or _foreign_symbol_collision(
+                holding, rung, strength, index, company_id
             )
-            if stronger is not None:
-                strong_id, strong_rung, strong_label, strong_is_issuer = stronger
-                # An identifier that agrees with the ladder changes nothing: the rung
-                # and the name the ladder produced stay exactly as they were.
-                if strong_id != company_id:
-                    company_id, rung = strong_id, strong_rung
-                    issuer_label, issuer_row = strong_label, strong_is_issuer
-                    weak = False
-        else:
-            # The ladder found nothing: the corroborated identity table first, then
-            # the GLEIF issuer namespace.
-            if company_id is None and identity is not None:
-                company_id, rung = identity.resolve(holding.isin, holding.lei)
-            if (
-                company_id is None
-                and issuers is not None
-                and classification.category in ISSUER_CATEGORIES
-            ):
-                resolution = issuers.resolve(holding.lei, holding.isin)
-                if resolution is not None:
-                    company_id, rung = resolution.company_id, resolution.rung
-                    issuer_label = resolution.name
-                    issuer_row = True
-                    # The LEI names a legal entity; when that entity is also an SEC
-                    # registrant, the row belongs in the CIK namespace. Otherwise the
-                    # same company would sit under two ids — ``c_`` in the funds
-                    # whose filing spells the EDGAR name, ``l_`` in the funds whose
-                    # filing uses the new brand — and the ledger, which merges on
-                    # company_id, would stop merging it and understate overlap.
-                    # Measured 2026-10-30: 22,775 rows (GE Aerospace, ExxonMobil
-                    # Holdings, IBM). The test is the ladder's own exact, single-
-                    # candidate name rule applied to GLEIF's *registered* name, not
-                    # a fuzzy match: the evidence for the id is still the LEI.
-                    sec_id = _bridge_to_sec(index, resolution)
-                    if sec_id is not None:
-                        company_id = sec_id
-                        issuers.note_bridge(rung)
-            # The two rungs below run only for a row **every rung above declined**, so a row that
-            # maps today keeps exactly the company it has (H-CV1), and neither writes to the
-            # evidence table (H-CV4: ``evidence.observe`` is gated on ``ladder_answer``).
-            #
-            # R3x — this row's ISIN already resolved to exactly one company on another row's own
-            # filed LEI. An exact identifier join, not a name match: the other fund's filing carried
-            # the LEI this one lacks. The company keeps its real identity (``c_``/``l_``).
-            if (
-                company_id is None
-                and identity is not None
-                and classification.category == classify.EQUITY
-            ):
-                company_id, rung = identity.resolve_direct(_isin_key(holding.isin))
-            # R7 — OpenFIGI names the ISIN as an equity share line (``figi.ShareClassMap``): the row
-            # gets an ``f_`` id, which merges across funds by the same ISIN and counts toward
-            # coverage with its share disclosed (``security_matched_pct``). Longs only. The ISIN decides when
-            # OpenFIGI names it; a row with no ISIN falls back to its SEDOL (an internal key, never shown).
-            if (
-                company_id is None
-                and share_map is not None
-                and classification.category == classify.EQUITY
-                and fraction > 0
-                and (holding.balance or 0) > 0
-            ):
-                security = share_map.security_for_row(holding.isin, holding.sedols)
-                if security is not None:
-                    company_id, rung = security, RUNG_FIGI
-                    # Its filed ticker is a *local* listing code, the same misreading the issuer
-                    # namespace already refuses to print beside a name.
-                    issuer_row = True
+            ladder_answer = (company_id, rung)
+            if weak:
+                # The row's own identifiers decide; when they say nothing the ladder's
+                # weak answer stands, because nothing better is on offer.
+                stronger = _stronger_identity(
+                    holding, index, identity, issuers, classification.category
+                )
+                if stronger is not None:
+                    strong_id, strong_rung, strong_label, strong_is_issuer = stronger
+                    # An identifier that agrees with the ladder changes nothing: the rung
+                    # and the name the ladder produced stay exactly as they were.
+                    if strong_id != company_id:
+                        company_id, rung = strong_id, strong_rung
+                        issuer_label, issuer_row = strong_label, strong_is_issuer
+                        weak = False
+            else:
+                # The ladder found nothing: the corroborated identity table first, then
+                # the GLEIF issuer namespace.
+                if company_id is None and identity is not None:
+                    company_id, rung = identity.resolve(holding.isin, holding.lei)
+                if (
+                    company_id is None
+                    and issuers is not None
+                    and classification.category in ISSUER_CATEGORIES
+                ):
+                    resolution = issuers.resolve(holding.lei, holding.isin)
+                    if resolution is not None:
+                        company_id, rung = resolution.company_id, resolution.rung
+                        issuer_label = resolution.name
+                        issuer_row = True
+                        # The LEI names a legal entity; when that entity is also an SEC
+                        # registrant, the row belongs in the CIK namespace. Otherwise the
+                        # same company would sit under two ids — ``c_`` in the funds
+                        # whose filing spells the EDGAR name, ``l_`` in the funds whose
+                        # filing uses the new brand — and the ledger, which merges on
+                        # company_id, would stop merging it and understate overlap.
+                        # Measured 2026-10-30: 22,775 rows (GE Aerospace, ExxonMobil
+                        # Holdings, IBM). The test is the ladder's own exact, single-
+                        # candidate name rule applied to GLEIF's *registered* name, not
+                        # a fuzzy match: the evidence for the id is still the LEI.
+                        sec_id = _bridge_to_sec(index, resolution)
+                        if sec_id is not None:
+                            company_id = sec_id
+                            issuers.note_bridge(rung)
+                # The two rungs below run only for a row **every rung above declined**, so a row that
+                # maps today keeps exactly the company it has (H-CV1), and neither writes to the
+                # evidence table (H-CV4: ``evidence.observe`` is gated on ``ladder_answer``).
+                #
+                # R3x — this row's ISIN already resolved to exactly one company on another row's own
+                # filed LEI. An exact identifier join, not a name match: the other fund's filing carried
+                # the LEI this one lacks. The company keeps its real identity (``c_``/``l_``).
+                if (
+                    company_id is None
+                    and identity is not None
+                    and classification.category == classify.EQUITY
+                ):
+                    company_id, rung = identity.resolve_direct(_isin_key(holding.isin))
+                # R7 — OpenFIGI names the ISIN as an equity share line (``figi.ShareClassMap``): the row
+                # gets an ``f_`` id, which merges across funds by the same ISIN and counts toward
+                # coverage with its share disclosed (``security_matched_pct``). Longs only. The ISIN decides when
+                # OpenFIGI names it; a row with no ISIN falls back to its SEDOL (an internal key, never shown).
+                if (
+                    company_id is None
+                    and share_map is not None
+                    and classification.category == classify.EQUITY
+                    and fraction > 0
+                    and (holding.balance or 0) > 0
+                ):
+                    security = share_map.security_for_row(holding.isin, holding.sedols)
+                    if security is not None:
+                        company_id, rung = security, RUNG_FIGI
+                        # Its filed ticker is a *local* listing code, the same misreading the issuer
+                        # namespace already refuses to print beside a name.
+                        issuer_row = True
         rungs[rung] += 1
         # Observed only for the ladder's own, well-corroborated answer: the table may
         # never learn from its own inferences, and a weak match repeated across two

@@ -57,6 +57,21 @@ DEFAULT_BUCKET = "unpackfund-artifacts"
 DEFAULT_CONCURRENCY = 8
 
 
+_RELEASE_ID_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:\.(\d+))?$")
+
+
+def _release_sort_key(release_id: str) -> tuple[int, tuple[date, int] | str]:
+    """Chronological + numeric suffix key so ``2026-11-28.10`` sorts after ``2026-11-28.9``."""
+    match = _RELEASE_ID_RE.match(release_id)
+    if match is not None:
+        year, month, day, counter = match.groups()
+        try:
+            return (1, (date(int(year), int(month), int(day)), int(counter or 0)))
+        except ValueError:
+            pass
+    return (0, release_id)
+
+
 class ReleaseError(RuntimeError):
     """A release that must not be published as it stands."""
 
@@ -351,7 +366,9 @@ def guard_prefixes(prefix: str, pointer_prefix: str, allow_live: bool) -> None:
 
 
 # -- the release itself ------------------------------------------------------
-def _refuse_rewrite(client, prefix: str, manifest: dict) -> None:
+def _refuse_rewrite(
+    client, prefix: str, manifest: dict, *, manifest_sha256: str | None = None
+) -> None:
     """Stop a second run from overwriting a published release with different bytes.
 
     Re-running the *same* release is a legitimate retry and stays allowed; publishing
@@ -363,7 +380,7 @@ def _refuse_rewrite(client, prefix: str, manifest: dict) -> None:
     if existing is None:
         return
     actual = sha256_hex(existing)
-    expected_entry = (manifest.get("self") or {}).get("sha256")
+    expected_entry = manifest_sha256 or (manifest.get("self") or {}).get("sha256")
     if expected_entry and actual != expected_entry:
         raise ReleaseError(
             f"{prefix}/manifest.json is already published with sha256 {actual[:12]}… and this "
@@ -863,7 +880,8 @@ def upload_release(
         )
 
     if not dry_run:
-        _refuse_rewrite(client, prefix, manifest)
+        manifest_sha = next(digest for relative, _body, digest in objects if relative == "manifest.json")
+        _refuse_rewrite(client, prefix, manifest, manifest_sha256=manifest_sha)
         _upload_objects(
             objects,
             report=report,
@@ -937,7 +955,7 @@ def _pointer_document(public: PublicReader, pointer_key: str, origin: str | None
             return json.loads(response.body), 200
         except json.JSONDecodeError:
             return None, 200
-    busted = public.fetch(f"{pointer_key}?probe={int(time.time())}", origin=origin)
+    busted = public.fetch(pointer_key, origin=origin, cache_bust=str(int(time.time())))
     if busted.status == 200:
         try:
             return json.loads(busted.body), 200
@@ -1035,7 +1053,7 @@ def promote_release(
     if live_id == release_id:
         result["action"] = "already-live"
         return result
-    if live_id and release_id < live_id and not allow_downgrade:
+    if live_id and _release_sort_key(release_id) < _release_sort_key(live_id) and not allow_downgrade:
         raise ReleaseError(
             f"the live pointer names {live_id!r} and {release_id!r} sorts before it; a rollback is a "
             "deliberate act — re-run with --allow-downgrade when that is the intent"
@@ -1239,7 +1257,7 @@ def _observe_live_pointer(report: UploadReport, public: PublicReader) -> None:
     report.live_pointer_status = response.status
     body = response.body if response.status == 200 else None
     if body is None and not report.dry_run:
-        busted = public.fetch(f"{LIVE_POINTER}?probe={int(time.time())}")
+        busted = public.fetch(LIVE_POINTER, cache_bust=str(int(time.time())))
         if busted.status == 200:
             report.live_pointer_edge = f"plain URL answered {response.status}; cache-busted URL answered 200"
             body = busted.body
@@ -1258,6 +1276,53 @@ def write_report(report: UploadReport, report_dir: Path) -> Path:
     payload["failures"] = report.failures
     target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return target
+
+
+def check_live_shrink(
+    release: Path,
+    *,
+    public: PublicReader,
+    origin: str | None = DEFAULT_ORIGIN,
+    max_drop_pct: float = 10.0,
+) -> tuple[int, int | None]:
+    """Refuse a release whose fund count fell sharply below what is live.
+
+    A transient EDGAR outage under ``--on-error skip`` can shrink a full-universe build
+    by 10–15% while still passing every per-fund schema check. Comparing the built
+    manifest's ``fund_count`` against ``latest/release.json`` → ``manifest.json`` catches
+    a partial build before it can overwrite ``staging/`` or consume a 25k-PUT upload.
+    """
+    manifest_path = release / "manifest.json"
+    if not manifest_path.is_file():
+        raise ReleaseError(f"{release} has no manifest.json")
+    local_manifest = json.loads(manifest_path.read_bytes())
+    built_count = local_manifest.get("fund_count")
+    if not isinstance(built_count, int):
+        raise ReleaseError(f"{release}/manifest.json has invalid fund_count {built_count!r}")
+
+    pointer, status = _pointer_document(public, LIVE_POINTER, origin)
+    if pointer is None:
+        if status == 404:
+            return built_count, None
+        raise ReleaseError(f"could not read {LIVE_POINTER} (HTTP {status}) to verify fund_count")
+    manifest_rel = ((pointer.get("objects") or {}).get("manifest") or {}).get("path")
+    if not manifest_rel:
+        live_as_of = pointer.get("as_of")
+        if not live_as_of:
+            return built_count, None
+        manifest_rel = f"releases/{live_as_of}/manifest.json"
+    live_manifest, _ = _public_json(public, manifest_rel, origin)
+    live_count = live_manifest.get("fund_count")
+    if not isinstance(live_count, int) or live_count <= 0:
+        return built_count, None
+    floor = int(live_count * (1.0 - max_drop_pct / 100.0))
+    if built_count < floor:
+        drop_pct = 100.0 * (live_count - built_count) / live_count
+        raise ReleaseError(
+            f"built release has {built_count:,} funds vs {live_count:,} live "
+            f"(-{drop_pct:.1f}%, exceeds {max_drop_pct:.1f}% shrink limit; floor {floor:,})"
+        )
+    return built_count, live_count
 
 
 # -- CLI ---------------------------------------------------------------------
@@ -1384,6 +1449,21 @@ def main(argv: list[str] | None = None) -> int:
     promote.add_argument("--dry-run", action="store_true", help="prove the release is promotable, write nothing")
     promote.add_argument("--skip-verify", action="store_true", help="write the pointer without the public read-back")
 
+    check_shrink = sub.add_parser(
+        "check-shrink",
+        help="refuse a built release whose fund_count dropped sharply below the live release",
+    )
+    check_shrink.add_argument("--release", required=True)
+    check_shrink.add_argument("--public-base", default=DEFAULT_PUBLIC_BASE)
+    check_shrink.add_argument("--origin", default=DEFAULT_ORIGIN)
+    check_shrink.add_argument("--env-file", type=Path, default=None)
+    check_shrink.add_argument(
+        "--max-drop-pct",
+        type=float,
+        default=10.0,
+        help="maximum allowed percentage drop in fund_count relative to live (default 10.0)",
+    )
+
     args = parser.parse_args(argv)
     try:
         loaded = load_env(args.env_file)
@@ -1425,6 +1505,26 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             state = "verified public read-back" if promotion["verified"] else "written, read-back skipped"
             print(f"  pointer moved: {state}")
+            return 0
+
+        if args.command == "check-shrink":
+            release = paths.release_dir(args.release)
+            if release is None or not release.is_dir():
+                raise ReleaseError(f"{args.release} does not exist under artifacts/releases/")
+            public = PublicReader(args.public_base)
+            built_count, live_count = check_live_shrink(
+                release,
+                public=public,
+                origin=args.origin or None,
+                max_drop_pct=args.max_drop_pct,
+            )
+            if live_count is None:
+                print(f"ok   fund_count {built_count:,} (no live release to compare against)")
+            else:
+                print(
+                    f"ok   fund_count {built_count:,} vs live {live_count:,} "
+                    f"(within {args.max_drop_pct:.1f}% limit)"
+                )
             return 0
 
         release = paths.release_dir(args.release)

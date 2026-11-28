@@ -112,3 +112,23 @@ def test_the_public_read_can_steer_around_a_cached_copy():
     reader = r2.PublicReader("https://data.example", opener=Opener())
     reader.fetch("releases/2026-10-30.1/index/A.json", cache_bust="abc123")
     assert seen == ["https://data.example/releases/2026-10-30.1/index/A.json?v=abc123"]
+
+
+def test_refuse_rewrite_uses_actual_manifest_sha256_without_self_key():
+    """Production manifests have no `self` key; passing `manifest_sha256` catches rewrites."""
+    published_body = b'{"as_of": "2026-10-30.1", "files": []}'
+    client = FakeClient({"releases/2026-10-30.1/manifest.json": published_body})
+    different_sha = hashlib.sha256(b'{"as_of": "2026-10-30.1", "files": [1]}').hexdigest()
+    with pytest.raises(release.ReleaseError, match="immutable"):
+        release._refuse_rewrite(
+            client,
+            "releases/2026-10-30.1",
+            {"as_of": "2026-10-30.1", "files": [1]},
+            manifest_sha256=different_sha,
+        )
+    release._refuse_rewrite(
+        client,
+        "releases/2026-10-30.1",
+        {"as_of": "2026-10-30.1", "files": []},
+        manifest_sha256=hashlib.sha256(published_body).hexdigest(),
+    )
