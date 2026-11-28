@@ -161,6 +161,8 @@ class R2Client:
         key: str | None = None,
         sign_url: str | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
+        if not url.startswith(("https://", "http://")):
+            raise R2Error(method, 0, f"refusing non-HTTP(S) URL: {url!r}", key)
         # `sign_url` exists because `sigv4.canonical_query` takes the query in its
         # *decoded* form (its own test pins `prefix=releases/` → `prefix=releases%2F`),
         # while the URL on the wire must be percent-encoded. Signing the wire URL
@@ -416,6 +418,8 @@ class PublicReader:
         return last if last is not None else PublicResponse(url, 0, {}, b"")
 
     def _fetch_once(self, url: str, headers: dict[str, str]) -> PublicResponse:
+        if not url.startswith(("https://", "http://")):
+            raise R2Error("GET", 0, f"refusing non-HTTP(S) URL: {url!r}", url)
         request = urllib.request.Request(url, method="GET", headers=headers)
         try:
             with self._opener(request, timeout=self.timeout) as response:

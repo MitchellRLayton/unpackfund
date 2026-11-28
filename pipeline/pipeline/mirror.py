@@ -61,7 +61,7 @@ DEFAULT_WORKERS = 16
 
 #: The generator's own guard: a ticker that cannot be a path segment is skipped there,
 #: so mirroring it would download a file no page will ever read.
-SAFE_TICKER = re.compile(r"^[A-Z0-9.\-]{1,12}$")
+SAFE_TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,11}$")
 
 #: The release-wide objects a page is built from: every declared input that is neither
 #: the catalogue (copied first, because it names the funds) nor one document per fund
