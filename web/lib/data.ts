@@ -15,6 +15,8 @@
  *     index/{L}.json        bytes + sha256 for funds starting L (per portfolio)
  *     catalogue.json        names, for search                  (lazy, /c/ only)
  *     companies/{id}.json   who holds one company              (lazy, per company)
+ *     companies/s/{s}.json  the same records packed by company key, when the release
+ *                           publishes them (presence is the switch, Phase 1)
  *
  * Every fund is still hash-checked before it is used, against the shard that names
  * it. The cost is one small request; the benefit is that a truncated or
@@ -33,6 +35,7 @@ import {
   type CompanyCountries,
   type CompanyCountryMaps,
   type CompanyShard,
+  type CompanyShardDocument,
   type FundDocument,
   type FundIndexShard,
   type ReleaseDescriptor,
@@ -194,6 +197,36 @@ export function shardFor(ticker: string): string {
   return first >= "A" && first <= "Z" ? first : "_";
 }
 
+/**
+ * How many shards a release that packs its company records publishes.
+ *
+ * 512 is the plan's number, not a tuning knob: at ≈19,800 companies of ≈1.4 kB each the
+ * average shard is ≈78 kB raw and the largest ≈192 kB at the 2026-11-27 release, which
+ * is one Class B read for a company page. Half as many shards would double each one;
+ * twice as many would add ≈16,000 writes a period for little gain (R2 Class A reduction
+ * plan §5 Phase 1).
+ */
+export const COMPANY_SHARD_COUNT = 512;
+
+/**
+ * The shard a company id packs into: the pipeline's
+ * `int.from_bytes(sha256(id).digest()[-2:], "big") % 512`.
+ *
+ * Only the low 16 bits of the digest can change the remainder, because 512 is a power
+ * of two, so the last four hex digits carry the whole answer and the rest of the digest
+ * need not be read. Reading the *tail* rather than the head is what makes the two
+ * implementations agree: the pipeline takes the last two bytes in Python, and this
+ * takes the last four hex digits — the same number — then prints it as three lowercase
+ * hex digits, zero-padded. `data.test.ts` pins the pairs both sides were checked
+ * against, so a drift fails there rather than on every company page.
+ */
+export async function companyShardFor(companyId: string): Promise<string> {
+  const digest = await sha256Hex(new TextEncoder().encode(companyId));
+  return (parseInt(digest.slice(-4), 16) % COMPANY_SHARD_COUNT)
+    .toString(16)
+    .padStart(3, "0");
+}
+
 async function fetchBytes(
   url: string,
   what: string,
@@ -274,6 +307,11 @@ export async function loadTickers(
  * adding a sixth fund with a familiar first letter must not re-fetch.
  */
 const shardCache = new Map<string, Promise<FundIndexShard>>();
+/**
+ * Packed company shards are cached per release for the same reason: one company page
+ * needs one shard, and a second company that lands in it must not download it again.
+ */
+const companyShardCache = new Map<string, Promise<CompanyShardDocument>>();
 
 async function loadShard(
   release: ReleaseDescriptor,
@@ -311,9 +349,15 @@ async function loadShard(
   }
 }
 
-/** Drop cached shards; tests use it, and a release change invalidates them anyway. */
+/**
+ * Drop cached shards; tests use it, and a release change invalidates them anyway.
+ *
+ * Both families are cleared: the fund index shards and the packed company shards. They
+ * are keyed by release, so one served response outlives a test that expects another.
+ */
 export function clearShardCache(): void {
   shardCache.clear();
+  companyShardCache.clear();
 }
 
 export async function loadFund(
@@ -443,18 +487,30 @@ export async function loadCompanyIndex(
 }
 
 /**
- * `companies/{company_id}.json`: which funds hold one company, and how much.
+ * Which funds hold one company, and how much — from either release layout.
  *
- * No hash to check here — the descriptor does not enumerate 5,179 shards — so the
- * `as_of` and the identity fields are checked instead, and a mismatch is refused
- * rather than rendered: a shard from another release would be a plausible wrong
- * answer, which is worse than an error.
+ * A release that publishes `objects.companies.shards` packs its company records into
+ * `companies/s/{shard}.json`, and this reads the company's entry out of its shard after
+ * holding the bytes to the hash the descriptor publishes. A release without the key is
+ * read from its own `companies/{id}.json` exactly as before, with its identity fields
+ * checked instead: the descriptor cannot enumerate thousands of per-company files but
+ * now does enumerate 512 shards, which is why only the packed path has a hash. The
+ * switch is the key's presence, not a version (`data-contract-and-release` §8), so the
+ * app and the data ship in either order and a rollback is a pointer change.
+ *
+ * A company id absent from the shard its key names is a broken release, not an unknown
+ * company: the validator requires every id in `companies/index.json` to be in exactly
+ * one shard, at the shard its key computes. The client says "not in this release" and
+ * names the id and shard in the detail rather than rendering an empty ledger.
  */
 export async function loadCompany(
   release: ReleaseDescriptor,
   companyId: string,
   fetchImpl: FetchImpl = fetch,
 ): Promise<CompanyShard> {
+  const packed = release.objects.companies.shards;
+  if (packed) return loadPackedCompany(release, packed, companyId, fetchImpl);
+
   const path = `${release.objects.companies.prefix}${encodeURIComponent(companyId)}.json`;
   const bytes = await fetchBytes(releaseUrl(release, path), "company", fetchImpl);
   const document = parseJson(bytes, "company") as CompanyShard;
@@ -471,6 +527,101 @@ export async function loadCompany(
     );
   }
   return document;
+}
+
+/** The packed-shard plan a descriptor publishes, when it publishes one. */
+type CompanyShardPlan = NonNullable<ReleaseDescriptor["objects"]["companies"]["shards"]>;
+
+/**
+ * One packed company shard, hash-checked against the descriptor before it is parsed.
+ *
+ * The descriptor enumerates the shards and their hashes, so a shard is held to the same
+ * rule every other described object follows: a digest that disagrees means the bytes
+ * are not the release's bytes, and nothing is read out of them. The `kind`, the stamp
+ * and the shard key are checked as well — the hash binds the bytes to the release, but
+ * naming the wrong shard or carrying another release's stamp is still a refusal.
+ */
+async function loadCompanyShardDocument(
+  release: ReleaseDescriptor,
+  plan: CompanyShardPlan,
+  shard: string,
+  file: { bytes: number; sha256: string },
+  fetchImpl: FetchImpl,
+): Promise<CompanyShardDocument> {
+  const key = `${release.as_of}:${shard}`;
+  const cached = companyShardCache.get(key);
+  if (cached) return cached;
+
+  const path = `${plan.prefix}${shard}.json`;
+  const pending = (async () => {
+    const bytes = await fetchBytes(releaseUrl(release, path), "company shard", fetchImpl);
+    const digest = await sha256Hex(bytes);
+    if (digest !== file.sha256) {
+      throw new DataError(
+        "hash",
+        "The company shard did not match the hash the release publishes, so it was not used.",
+        `expected ${file.sha256.slice(0, 12)}…, received ${digest.slice(0, 12)}… (${bytes.byteLength} B, release says ${file.bytes} B).`,
+      );
+    }
+    const document = parseJson(bytes, "company shard") as CompanyShardDocument;
+    if (
+      !document ||
+      document.kind !== "company_shard" ||
+      document.schema_version !== 1 ||
+      document.as_of !== release.as_of ||
+      document.shard !== shard
+    ) {
+      throw new DataError(
+        "schema",
+        "That company record does not belong to this release.",
+        `${path}: kind ${document?.kind ?? "missing"}, schema_version ${document?.schema_version ?? "missing"}, as_of ${document?.as_of ?? "missing"}, shard ${document?.shard ?? "missing"}; release ${release.as_of}, shard ${shard}.`,
+      );
+    }
+    return document;
+  })();
+  companyShardCache.set(key, pending);
+  try {
+    return await pending;
+  } catch (error) {
+    // A failed shard must not be remembered: the next attempt gets a fresh fetch.
+    companyShardCache.delete(key);
+    throw error;
+  }
+}
+
+/** Read one company out of a release that packs its records into shards. */
+async function loadPackedCompany(
+  release: ReleaseDescriptor,
+  plan: CompanyShardPlan,
+  companyId: string,
+  fetchImpl: FetchImpl,
+): Promise<CompanyShard> {
+  const shard = await companyShardFor(companyId);
+  const file = plan.files[shard];
+  if (!file) {
+    throw new DataError(
+      "missing-fund",
+      "That company record is not in this release.",
+      `${companyId} packs into shard ${shard}, which release ${release.as_of} does not publish (${Object.keys(plan.files).length} of ${plan.count} shards are described).`,
+    );
+  }
+  const document = await loadCompanyShardDocument(release, plan, shard, file, fetchImpl);
+  const entry = document.companies?.[companyId];
+  if (!entry) {
+    throw new DataError(
+      "missing-fund",
+      "That company record is not in this release.",
+      `${companyId} packs into shard ${shard}, which release ${release.as_of} publishes, but the shard does not list it.`,
+    );
+  }
+  return {
+    as_of: document.as_of,
+    company_id: companyId,
+    name: entry.name,
+    ticker: entry.ticker ?? null,
+    ...(entry.country ? { country: entry.country } : {}),
+    funds: entry.funds,
+  };
 }
 
 /**

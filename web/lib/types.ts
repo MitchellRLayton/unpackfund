@@ -70,6 +70,20 @@ export interface ReleaseDescriptor {
        * default or an error.
        */
       countries?: ObjectDescriptor;
+      /**
+       * The packed company shards (`companies/s/{shard}.json`). Optional, and
+       * **presence is the switch**: a release that publishes them is read
+       * company-by-company out of its shard, with the shard hash-checked against the
+       * entry here; a release without the key is read from `companies/{id}.json`
+       * exactly as before. No `schema_version` moves for either reader, which is what
+       * lets the app ship before the data does — and what makes a rollback to the old
+       * layout a pointer change, not a deploy (`data-contract-and-release` §8).
+       */
+      shards?: {
+        prefix: string;
+        count: number;
+        files: Record<string, { bytes: number; sha256: string }>;
+      };
     };
     /**
      * Share-class tickers, optional because a release built before the alias map
@@ -215,7 +229,12 @@ export interface CompanyIndex {
   companies: CompanyIndexRow[];
 }
 
-/** `releases/{as_of}/companies/{company_id}.json` — the reverse X-Ray payload. */
+/**
+ * `releases/{as_of}/companies/{company_id}.json` — the reverse X-Ray payload.
+ *
+ * `loadCompany` returns this shape for both release layouts: the standalone file, and
+ * the entry read out of a packed company shard, so no caller sees the difference.
+ */
 export interface CompanyShard {
   as_of: string;
   company_id: string;
@@ -229,6 +248,40 @@ export interface CompanyShard {
   country?: string | null;
   /** `[ticker, weight_bp]`, the fund's own weight for this company. */
   funds: Array<[string, number]>;
+}
+
+/**
+ * One company, as a packed company shard publishes it.
+ *
+ * The same facts a standalone company file carries, minus the fields the shard's header
+ * already states: the id is the key it is stored under, so it is not repeated here. The
+ * fields keep `CompanyShard`'s meanings — `country` is the decided domicile and stays
+ * absent when the release decided none, `funds` is `[ticker, weight_bp]` in the fund's
+ * own weight — because `loadCompany` turns one into the other.
+ */
+export interface CompanyShardEntry {
+  name: string;
+  ticker: string | null;
+  country?: string | null;
+  funds: Array<[string, number]>;
+}
+
+/**
+ * `releases/{as_of}/companies/s/{shard}.json` — one of the release's 512 company
+ * shards, packed by key (Phase 1 of the R2 Class A reduction plan).
+ *
+ * `shard` is the three-hex-digit key the document holds, so a reader refuses a shard
+ * served from another release or under the wrong key before reading an entry, and
+ * `as_of` binds it to the release the way every other object is bound. The descriptor
+ * publishes a hash per shard, so these bytes are verified before they are parsed —
+ * which the per-company files, numbered in the thousands, could not be.
+ */
+export interface CompanyShardDocument {
+  schema_version: 1;
+  kind: "company_shard";
+  as_of: string;
+  shard: string;
+  companies: Record<string, CompanyShardEntry>;
 }
 
 /**

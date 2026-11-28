@@ -6,6 +6,8 @@ import {
   POINTER_PATH,
   POINTER_URL,
   clearShardCache,
+  COMPANY_SHARD_COUNT,
+  companyShardFor,
   loadAliases,
   loadBenchmark,
   loadCompany,
@@ -20,8 +22,10 @@ import {
   shardFor,
   sha256Hex,
 } from "./data";
+import { COMPANY_SHARD } from "./fixtures/company-shard";
 import type {
   CompanyShard,
+  CompanyShardDocument,
   FundDocument,
   FundIndexShard,
   ReleaseDescriptor,
@@ -162,6 +166,41 @@ describe("shardFor", () => {
     expect(shardFor("avuv")).toBe("A");
     expect(shardFor("1234")).toBe("_");
     expect(shardFor("")).toBe("_");
+  });
+});
+
+describe("companyShardFor", () => {
+  // The pairs the pipeline and the app must agree on, computed in Python as
+  // `int.from_bytes(sha256(id).digest()[-2:], "big") % 512` and printed as three hex
+  // digits. They are hand-checked on both sides, so a drift in either implementation
+  // fails here rather than making every company page 404 in production.
+  it("pins the key the pipeline computes in Python", async () => {
+    const pairs: Array<[string, string]> = [
+      ["c_0000320193", "1f5"],
+      ["c_0000102909", "01d"],
+      ["l_0000abcdef012345", "0e2"],
+      ["f_0123456789abcdef", "0da"],
+      ["c_0000001750", "0e6"],
+      ["c_0000789019", "182"],
+    ];
+    for (const [companyId, shard] of pairs) {
+      expect(await companyShardFor(companyId)).toBe(shard);
+    }
+  });
+
+  it("prints three lowercase hex digits inside the published count", async () => {
+    expect(COMPANY_SHARD_COUNT).toBe(512);
+    const shard = await companyShardFor("c_0000320193");
+    expect(shard).toMatch(/^[0-9a-f]{3}$/);
+    expect(parseInt(shard, 16)).toBeLessThan(COMPANY_SHARD_COUNT);
+  });
+
+  it("files every committed fixture company in the shard it names", async () => {
+    // The fixture is a real shard body only if its header is where its contents pack;
+    // this catches a fixture edited by hand without recomputing the header.
+    for (const companyId of Object.keys(COMPANY_SHARD.companies)) {
+      expect(await companyShardFor(companyId)).toBe(COMPANY_SHARD.shard);
+    }
   });
 });
 
@@ -496,6 +535,169 @@ describe("loadCompany", () => {
         }),
       ),
     ).rejects.toMatchObject({ kind: "schema" });
+  });
+
+  it("keeps the per-company read when the descriptor publishes no shards", async () => {
+    // The dual read: a release that predates the packed layout is read exactly as it
+    // was before Phase 1, from its own file, and never asks for a shard.
+    const calls: string[] = [];
+    const host = releaseHost({ "companies/c_0001045810.json": shard });
+    const company = await loadCompany(RELEASE, "c_0001045810", async (url) => {
+      calls.push(url);
+      return host(url);
+    });
+    expect(company.company_id).toBe("c_0001045810");
+    expect(calls).toEqual([
+      "https://data.unpackfund.com/releases/2026-10-30.1/companies/c_0001045810.json",
+    ]);
+  });
+
+  /**
+   * A release that publishes one packed company shard, hashed from the bytes the host
+   * serves — the shape the pipeline will write at Phase 1, one shard at a time.
+   */
+  async function withCompanyShard(
+    document: CompanyShardDocument = COMPANY_SHARD,
+    fileShard: string = document.shard,
+  ) {
+    const bytes = new TextEncoder().encode(JSON.stringify(document));
+    const release: ReleaseDescriptor = {
+      ...RELEASE,
+      objects: {
+        ...RELEASE.objects,
+        companies: {
+          ...RELEASE.objects.companies,
+          shards: {
+            prefix: "companies/s/",
+            count: COMPANY_SHARD_COUNT,
+            files: {
+              [fileShard]: { bytes: bytes.byteLength, sha256: await sha256Hex(bytes) },
+            },
+          },
+        },
+      },
+    };
+    return {
+      release,
+      host: releaseHost({ [`companies/s/${fileShard}.json`]: document }),
+    };
+  }
+
+  it("reads a company out of its packed shard, hash-checked", async () => {
+    const { release, host } = await withCompanyShard();
+    const company = await loadCompany(release, "c_0001792267", host);
+    expect(company).toEqual({
+      as_of: RELEASE.as_of,
+      company_id: "c_0001792267",
+      name: "Burning Rock Biotech Ltd.",
+      ticker: "BNR",
+      country: "KY",
+      funds: [["PGJ", 3]],
+    });
+  });
+
+  it("keeps a null ticker and omits a country the shard does not state", async () => {
+    const { release, host } = await withCompanyShard();
+    const company = await loadCompany(release, "f_03d632536ebfc151", host);
+    expect(company.ticker).toBeNull();
+    expect("country" in company).toBe(false);
+  });
+
+  it("costs one fetch for two companies that land in one shard", async () => {
+    const { release, host } = await withCompanyShard();
+    const calls: string[] = [];
+    const counting = async (url: string) => {
+      calls.push(url);
+      return host(url);
+    };
+    const first = await loadCompany(release, "c_0001792267", counting);
+    const second = await loadCompany(release, "c_0002122392", counting);
+    expect(first.name).toBe("Burning Rock Biotech Ltd.");
+    expect(second.name).toBe("Pelican Acquisition II Corp");
+    expect(calls.filter((url) => url.endsWith("companies/s/0b8.json"))).toHaveLength(1);
+  });
+
+  it("refuses bytes that do not match the shard's published hash", async () => {
+    const { release } = await withCompanyShard();
+    const tampered: CompanyShardDocument = {
+      ...COMPANY_SHARD,
+      companies: {
+        ...COMPANY_SHARD.companies,
+        c_0001792267: {
+          name: "Something Else",
+          ticker: "BNR",
+          country: "KY",
+          funds: [["PGJ", 3]],
+        },
+      },
+    };
+    await expect(
+      loadCompany(
+        release,
+        "c_0001792267",
+        releaseHost({ "companies/s/0b8.json": tampered }),
+      ),
+    ).rejects.toMatchObject({ kind: "hash" });
+  });
+
+  it("refuses a packed shard stamped for another release", async () => {
+    const stale: CompanyShardDocument = { ...COMPANY_SHARD, as_of: "2026-01-01.1" };
+    const { release, host } = await withCompanyShard(stale);
+    await expect(loadCompany(release, "c_0001792267", host)).rejects.toMatchObject({
+      kind: "schema",
+    });
+  });
+
+  it("refuses a packed shard whose key is not the one it was served for", async () => {
+    const misplaced: CompanyShardDocument = { ...COMPANY_SHARD, shard: "1f5" };
+    const { release, host } = await withCompanyShard(misplaced, COMPANY_SHARD.shard);
+    await expect(loadCompany(release, "c_0001792267", host)).rejects.toMatchObject({
+      kind: "schema",
+    });
+  });
+
+  it("refuses an id that packs into a shard that does not list it", async () => {
+    // `c_0000000780` packs into 0b8, the committed shard, but it is not in it. The
+    // release's index lists companies it has no record for only if the release is
+    // broken, so this is a client error that names the id and the shard, not a 404.
+    const { release, host } = await withCompanyShard();
+    await expect(loadCompany(release, "c_0000000780", host)).rejects.toMatchObject({
+      kind: "missing-fund",
+      detail: expect.stringContaining("c_0000000780"),
+    });
+    await expect(loadCompany(release, "c_0000000780", host)).rejects.toMatchObject({
+      kind: "missing-fund",
+      detail: expect.stringContaining("0b8"),
+    });
+  });
+
+  it("refuses a company whose shard the descriptor does not publish", async () => {
+    // AAPL's key is 1f5; this release describes only 0b8. The validator would never
+    // publish that shape, and the client says "not in this release" rather than
+    // requesting a shard that cannot exist.
+    const { release, host } = await withCompanyShard();
+    await expect(loadCompany(release, "c_0000320193", host)).rejects.toMatchObject({
+      kind: "missing-fund",
+      detail: expect.stringContaining("1f5"),
+    });
+  });
+
+  it("does not remember a failed packed shard", async () => {
+    const { release, host } = await withCompanyShard();
+    let attempts = 0;
+    const flaky = async (url: string) => {
+      if (url.endsWith("companies/s/0b8.json") && attempts++ === 0) {
+        return new Response("nope", { status: 503 });
+      }
+      return host(url);
+    };
+    await expect(loadCompany(release, "c_0001792267", flaky)).rejects.toMatchObject({
+      kind: "status",
+    });
+    await expect(loadCompany(release, "c_0001792267", flaky)).resolves.toMatchObject({
+      name: "Burning Rock Biotech Ltd.",
+    });
+    expect(attempts).toBe(2);
   });
 });
 
