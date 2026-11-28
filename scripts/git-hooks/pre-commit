@@ -1,9 +1,9 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Pre-commit guard: blocks staged secrets and stray env files.
 # Enable per clone:  git config core.hooksPath scripts/git-hooks
 # This is a safety net for accidental staging, not a substitute for review.
 
-set -eu
+set -euo pipefail
 
 fail=0
 
