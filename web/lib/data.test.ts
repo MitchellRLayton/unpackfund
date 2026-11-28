@@ -875,3 +875,27 @@ describe("the typed-symbol object", () => {
     });
   });
 });
+
+describe("HTTP cache directives (F24)", () => {
+  it("uses no-cache on the mutable pointer, not on immutable release objects", async () => {
+    const seen: Array<{ url: string; cache: RequestCache | undefined }> = [];
+    const shard = await shardForFunds({ VOO: FUND });
+    const host = releaseHost({ "index/V.json": shard, "funds/VOO.json": FUND });
+    const spy = async (url: string, init?: RequestInit) => {
+      seen.push({ url, cache: init?.cache });
+      if (url === POINTER_URL) return jsonResponse(RELEASE);
+      return host(url);
+    };
+
+    const release = await loadRelease(spy);
+    await loadFund(release, "VOO", spy);
+
+    const pointerCall = seen.find((c) => c.url === POINTER_URL);
+    const immutableCalls = seen.filter((c) => c.url !== POINTER_URL);
+    expect(pointerCall?.cache).toBe("no-cache");
+    expect(immutableCalls.length).toBeGreaterThan(0);
+    for (const call of immutableCalls) {
+      expect(call.cache).toBeUndefined();
+    }
+  });
+});

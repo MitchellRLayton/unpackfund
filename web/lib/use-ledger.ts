@@ -60,6 +60,8 @@ export function useLedger(
   const [generation, setGeneration] = useState(0);
   const workerRef = useRef<Worker | null>(null);
   const requestIdRef = useRef(0);
+  const inputsRef = useRef({ funds, weights, direct, benchmark });
+  inputsRef.current = { funds, weights, direct, benchmark };
   const weightsKey = JSON.stringify(weights);
   const fundKey = funds.map((fund) => fund.ticker).join(",");
   // Direct holdings, cash and the benchmark are all part of the request, so all
@@ -107,7 +109,13 @@ export function useLedger(
   }, []);
 
   useEffect(() => {
-    if (funds.length === 0 && direct.length === 0) {
+    const {
+      funds: curFunds,
+      weights: curWeights,
+      direct: curDirect,
+      benchmark: curBenchmark,
+    } = inputsRef.current;
+    if (curFunds.length === 0 && curDirect.length === 0) {
       setState((previous) => ({
         ...previous,
         ledger: null,
@@ -125,11 +133,11 @@ export function useLedger(
       const request: AggregateRequest = {
         type: "aggregate",
         requestId,
-        funds,
-        weights,
-        direct,
+        funds: curFunds,
+        weights: curWeights,
+        direct: curDirect,
         cash,
-        benchmark,
+        benchmark: curBenchmark,
         countries,
       };
       worker.postMessage(request);
@@ -138,7 +146,14 @@ export function useLedger(
 
     const started = performance.now();
     try {
-      const ledger = buildLedger({ funds, weights, direct, cash, benchmark, countries });
+      const ledger = buildLedger({
+        funds: curFunds,
+        weights: curWeights,
+        direct: curDirect,
+        cash,
+        benchmark: curBenchmark,
+        countries,
+      });
       setState({
         ledger,
         error: null,
@@ -157,18 +172,6 @@ export function useLedger(
     // The country map is compared by identity instead of by a JSON key: it arrives
     // once from `useCountries` and is never rebuilt, and stringifying ~5,000 entries on
     // every render would cost more than the aggregation it guards.
-  }, [
-    fundKey,
-    weightsKey,
-    directKey,
-    benchmarkKey,
-    generation,
-    funds,
-    weights,
-    direct,
-    cash,
-    benchmark,
-    countries,
-  ]);
+  }, [fundKey, weightsKey, directKey, benchmarkKey, generation, cash, countries]);
   return state;
 }

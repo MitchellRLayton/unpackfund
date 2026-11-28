@@ -16,7 +16,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { searchAll, type SearchHit } from "@/lib/search";
-import { useCatalogue, useCompanyIndex, useRelease } from "@/lib/use-release";
+import {
+  useCatalogue,
+  useCompanyIndex,
+  useKnownRelease,
+  useRelease,
+} from "@/lib/use-release";
 
 export function SearchPalette() {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -26,8 +31,12 @@ export function SearchPalette() {
   const [active, setActive] = useState(0);
   const router = useRouter();
 
-  const release = useRelease();
-  const releaseData = release.status === "ready" ? release.data : null;
+  // Reuse the release already loaded by the route when present; only fetch the pointer
+  // on static pages if the visitor actually opens search.
+  const knownRelease = useKnownRelease();
+  const fetchedRelease = useRelease(open && knownRelease === null);
+  const releaseData =
+    knownRelease ?? (fetchedRelease.status === "ready" ? fetchedRelease.data : null);
   // Both are `null` until the dialog opens, which is what keeps them off the
   // critical path of every other page.
   const catalogue = useCatalogue(open ? releaseData : null);

@@ -234,7 +234,9 @@ async function fetchBytes(
 ): Promise<Uint8Array> {
   let response: Response;
   try {
-    response = await fetchImpl(url, { cache: "no-cache" });
+    // Release objects are content-addressed under `releases/<as_of>/` and served with
+    // `immutable`, so let the browser HTTP cache reuse them across reloads/routes.
+    response = await fetchImpl(url);
   } catch (error) {
     throw new DataError(
       "network",

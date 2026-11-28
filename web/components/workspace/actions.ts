@@ -46,7 +46,7 @@ export function useWorkspaceActions(model: WorkspaceModel): WorkspaceActions {
   }, [copyFailed]);
 
   const buildLink = (): string => {
-    const base = `${window.location.origin}${window.location.pathname}`;
+    const base = `${window.location.origin}${window.location.pathname}${window.location.search}`;
     return viewUrl(base, {
       portfolio: model.portfolio,
       lens: model.lens,

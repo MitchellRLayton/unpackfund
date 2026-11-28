@@ -39,6 +39,8 @@ import { useWorkspace } from "@/lib/use-workspace";
 import type { PortfolioEntry } from "@/lib/types";
 
 import { useProvider } from "@/components/lenses/provider-preference";
+import { CompanyDetail } from "@/components/company/CompanyDetail";
+import type { CompanyRow } from "@/components/company/company-rows";
 
 import { ActionsRow } from "./ActionsRow";
 import { buildAnswer, type Answer, type AnswerInput } from "./answer";
@@ -180,6 +182,18 @@ export function Workspace() {
 
   const metrics = useMemo(() => buildMetrics(model, provider), [model, provider]);
 
+  const companyRows = useMemo<CompanyRow[]>(
+    () =>
+      (model.ledger?.rows ?? []).map((row) => ({
+        id: row.company_id,
+        name: row.name,
+        ticker: row.ticker,
+        holders: row.holder_count,
+        country: row.country,
+      })),
+    [model.ledger?.rows],
+  );
+
   /**
    * The hero is for the empty state only.
    *
@@ -315,6 +329,15 @@ export function Workspace() {
       </div>
 
       {resultsShown ? <PrintSummary model={model} answer={answer} /> : null}
+
+      <CompanyDetail
+        rows={companyRows}
+        release={model.release.status === "ready" ? model.release.data : null}
+        companyId={model.companyId}
+        ledger={model.ledger}
+        countryOf={model.countryOf}
+        openCompany={model.openCompany}
+      />
     </div>
   );
 }

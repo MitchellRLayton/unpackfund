@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -772,5 +772,59 @@ describe("funds: the expense ratio each prospectus states (T-0052 phase 3)", () 
     );
     expect(stated.split("\n")[1]).toContain("AAAX,0.28,net of fee waivers");
     expect(fundsCsv(rows, "2026-11-02.7").split("\n")[0]).not.toContain("expense_ratio");
+  });
+});
+
+describe("CompaniesLens audit fixes (F02, F30)", () => {
+  it("computes Active Share over benchmark-only companies too", () => {
+    const disjointBenchmark = {
+      ticker: "VT",
+      name: "Vanguard Total World",
+      as_of: "2026-06-30",
+      filed_at: "2026-08-28",
+      lag_days: 59,
+      coverage_pct: 100,
+      source_url: "https://www.sec.gov/VT",
+      weights: { c_only_bench_1: 0.6, c_only_bench_2: 0.4 },
+    };
+    const disjointLedger = withEffective({
+      ...LEDGERBase,
+      benchmark: {
+        ticker: disjointBenchmark.ticker,
+        name: disjointBenchmark.name,
+        as_of: disjointBenchmark.as_of,
+        filed_at: disjointBenchmark.filed_at,
+        lag_days: disjointBenchmark.lag_days,
+        coverage_pct: disjointBenchmark.coverage_pct,
+        source_url: disjointBenchmark.source_url,
+      },
+      rows: LEDGERBase.rows.map((r) => ({ ...r, benchmark_weight: 0 })),
+    });
+    const m = {
+      ...model({ ledger: disjointLedger, funds: FUNDS }),
+      benchmark: disjointBenchmark,
+    } as WorkspaceModel;
+
+    const html = renderToStaticMarkup(<CompaniesLens model={m} />);
+    // Portfolio holds 0.70 mapped weight (c1=0.49, c2=0.12, c4=0.09) completely disjoint
+    // from benchmark's 1.00 weight -> ½ * (0.70 + 1.00) = 0.85 = 85.0% (not 35.0%).
+    expect(html).toContain("85.0%");
+    expect(html).not.toContain("35.0%");
+  });
+
+  it("renders filtered sum under Matching companies and data-direct on direct holdings", () => {
+    const view = render(<CompaniesLens model={MODEL} />);
+    const panel = within(view.container);
+    const table = panel.getByRole("table");
+    expect(table.querySelector('tbody tr[data-direct="true"]')).not.toBeNull();
+    // Unfiltered footer sums all rows: 0.49 + 0.12 + 0.09 = 70.00%.
+    expect(table.querySelector("tfoot td")?.textContent).toBe("70.00%");
+
+    fireEvent.change(panel.getByLabelText("Filter companies"), {
+      target: { value: "c2" },
+    });
+    expect(table.querySelector("tfoot th")?.textContent).toBe("Matching companies");
+    expect(table.querySelector("tfoot td")?.textContent).toBe("12.00%");
+    view.unmount();
   });
 });

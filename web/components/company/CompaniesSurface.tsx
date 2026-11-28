@@ -24,7 +24,7 @@
 
 import { useMemo } from "react";
 
-import { useCompanyIndex, useCountries } from "@/lib/use-release";
+import { useCompanyIndex } from "@/lib/use-release";
 import { useWorkspace } from "@/lib/use-workspace";
 
 import { CompaniesDirectory } from "./CompaniesDirectory";
@@ -37,13 +37,12 @@ export function CompaniesSurface() {
   const releaseData = release.status === "ready" ? release.data : null;
 
   const index = useCompanyIndex(releaseData);
-  const countries = useCountries(releaseData);
 
   // Rows exist as soon as the index does; the country is filled in when the map
   // arrives, so the list is never held back by a column that can be blank.
   const rows = useMemo(
-    () => toCompanyRows(index.data, countries.data?.companies ?? null),
-    [index, countries],
+    () => toCompanyRows(index.data, workspace.countries),
+    [index.data, workspace.countries],
   );
 
   const failure =

@@ -83,6 +83,7 @@ vi.mock("@/lib/use-release", () => ({
     error: null,
   }),
   useCatalogue: () => ({ status: "idle", data: null, error: null }),
+  useCompany: () => ({ status: "loading", data: null, error: null }),
   useFunds: () => ({ funds: EXAMPLE_FUNDS, pending: [], error: null }),
   useBenchmark: () => ({ status: "idle", data: null, error: null }),
   useCountries: () => ({
@@ -228,6 +229,7 @@ interface Options {
   entries?: PortfolioEntry[];
   ledger?: Ledger | null;
   lens?: Lens;
+  companyId?: string | null;
 }
 
 /**
@@ -238,7 +240,12 @@ interface Options {
  * stub. The components read the fields below and nothing else; the mocks on `setLens` and
  * `openCompany` are the two the shell is supposed to call.
  */
-function makeModel({ entries = [], ledger = null, lens = "companies" }: Options = {}) {
+function makeModel({
+  entries = [],
+  ledger = null,
+  lens = "companies",
+  companyId = null,
+}: Options = {}) {
   const mode = "bp" as const;
   const total = entries.reduce((sum, entry) => sum + entry.amount, 0);
   return {
@@ -282,7 +289,7 @@ function makeModel({ entries = [], ledger = null, lens = "companies" }: Options 
     complete: total === 10_000,
     lens,
     setLens: vi.fn(),
-    companyId: null,
+    companyId,
     openCompany: vi.fn(),
     fundByTicker: new Map(FUNDS.map((document) => [document.ticker, document])),
     countryOf: (companyId: string) => COUNTRIES[companyId] ?? null,
@@ -470,6 +477,32 @@ describe("Workspace — the companies table", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Open Company c_apple" }));
     expect(model.openCompany).toHaveBeenCalledWith("c_apple");
+  });
+
+  it("mounts the company detail dialog when a company id is active", () => {
+    const shown = vi.fn();
+    HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+      shown();
+      this.setAttribute("open", "");
+    };
+    const companyId = "c_0000320193";
+    const appleLedger = buildLedger({
+      funds: [fund("VTI", 100, [[companyId, 10_000]])],
+      weights: { VTI: 1 },
+      countries: { [companyId]: "US" },
+    });
+    renderWorkspace({
+      entries: [{ kind: "fund", key: "VTI", amount: 10_000 }],
+      ledger: appleLedger,
+      companyId,
+    });
+
+    expect(shown).toHaveBeenCalledTimes(1);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("heading", { level: 2 }).textContent).toBe(
+      `Company ${companyId}`,
+    );
+    expect(dialog.textContent).toContain("You hold");
   });
 
   it("keeps the caption to one line and puts the method under the table", () => {
