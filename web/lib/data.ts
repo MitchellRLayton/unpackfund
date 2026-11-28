@@ -210,6 +210,13 @@ export function shardFor(ticker: string): string {
 export const COMPANY_SHARD_COUNT = 512;
 
 /**
+ * Where the packed shards live inside a release. Fixed by the release contract, not read
+ * from the index: the value the index states is checked against this, so a release cannot
+ * point the reader at an arbitrary prefix.
+ */
+export const COMPANY_SHARD_PREFIX = "companies/s/";
+
+/**
  * The shard a company id packs into: the pipeline's
  * `int.from_bytes(sha256(id).digest()[-2:], "big") % 512`.
  *
@@ -576,7 +583,8 @@ async function loadCompanyShardIndex(
       document.kind !== "company_shard_index" ||
       document.schema_version !== 1 ||
       document.as_of !== release.as_of ||
-      typeof document.prefix !== "string" ||
+      document.prefix !== COMPANY_SHARD_PREFIX ||
+      document.count !== COMPANY_SHARD_COUNT ||
       typeof document.files !== "object" ||
       document.files === null ||
       Array.isArray(document.files)

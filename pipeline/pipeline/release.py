@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from . import paths
+from . import catalogue, paths
 from .cost_ceilings import (
     CostCeilingError,
     guard_day,
@@ -230,7 +230,10 @@ def _verify_company_shard_index(
     This is the one place that follows the indirection, so a shard whose bytes disagree with
     the release is refused before the first `PutObject` rather than in a browser.
     """
-    block = ((release_document.get("objects") or {}).get("companies") or {}).get("shards")
+    companies_block = (release_document.get("objects") or {}).get("companies") or {}
+    if "shards" in companies_block and not isinstance(companies_block.get("shards"), dict):
+        raise ReleaseError("release.json objects.companies.shards is not an object")
+    block = companies_block.get("shards")
     if not isinstance(block, dict) or not isinstance(block.get("path"), str):
         return
     index_bytes = digests.get(block["path"])
@@ -242,10 +245,28 @@ def _verify_company_shard_index(
         raise ReleaseError(f"{block['path']} is not JSON ({error})") from error
     if not isinstance(index, dict):
         raise ReleaseError(f"{block['path']} is not a JSON object")
-    prefix = index.get("prefix")
+    prefix = catalogue.COMPANY_SHARD_PREFIX
     files = index.get("files")
-    if not isinstance(prefix, str) or not isinstance(files, dict):
-        raise ReleaseError(f"{block['path']} does not describe shard files")
+    if (
+        index.get("kind") != "company_shard_index"
+        or index.get("schema_version") != catalogue.COMPANY_SHARD_INDEX_SCHEMA_VERSION
+        or index.get("as_of") != release_document.get("as_of")
+        or index.get("prefix") != prefix
+        or index.get("count") != catalogue.COMPANY_SHARD_COUNT
+        or not isinstance(files, dict)
+    ):
+        raise ReleaseError(f"{block['path']} is not this release's shard index")
+    described = {f"{prefix}{key}.json" for key in files}
+    on_disk = {
+        relative
+        for relative in digests
+        if relative.startswith(prefix) and relative.endswith(".json")
+    }
+    if on_disk != described:
+        raise ReleaseError(
+            f"{block['path']}: the release's shard files are not the described set "
+            f"(missing {sorted(described - on_disk)[:3]}, extra {sorted(on_disk - described)[:3]})"
+        )
     for key, entry in files.items():
         relative = f"{prefix}{key}.json"
         if relative not in digests:
