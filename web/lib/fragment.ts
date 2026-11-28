@@ -37,6 +37,7 @@
  * links, which is correct — the order is information the visitor supplied.
  */
 
+import { allocateBasisPoints } from "./portfolio-weights";
 import {
   CASH_KEY,
   FULL_ALLOCATION_BP,
@@ -265,9 +266,16 @@ export function fundWeights(portfolio: Portfolio): FundWeight[] {
   }
   const total = totalAmount(portfolio.entries);
   if (total <= 0) return [];
-  return funds.map((entry) => ({
+  const fundSum = funds.reduce((sum, entry) => sum + entry.amount, 0);
+  const targetBp = Math.round((fundSum * FULL_ALLOCATION_BP) / total);
+  const bps = allocateBasisPoints(
+    funds.map((entry) => entry.amount),
+    total,
+    targetBp,
+  );
+  return funds.map((entry, index) => ({
     ticker: entry.key,
-    weight_bp: Math.round((entry.amount * FULL_ALLOCATION_BP) / total),
+    weight_bp: bps[index] ?? 0,
   }));
 }
 

@@ -154,7 +154,7 @@ function plural(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
 }
 
-/** The weight a fund's filing puts in each company, in basis points, by company id. */
+/** The positive weight a fund's filing puts in each company, in basis points, by company id. */
 function vectorOf(fund: FundDocument): Map<string, number> {
   const vector = new Map<string, number>();
   for (const holding of fund.holdings) {
@@ -163,6 +163,9 @@ function vectorOf(fund: FundDocument): Map<string, number> {
       holding.company_id,
       (vector.get(holding.company_id) ?? 0) + holding.weight_bp,
     );
+  }
+  for (const [companyId, weightBp] of vector) {
+    if (weightBp <= 0) vector.delete(companyId);
   }
   return vector;
 }

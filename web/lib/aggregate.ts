@@ -68,6 +68,20 @@ export interface AggregateInput {
 /** Companies rarely exceed this many in one portfolio; the guard is for sanity. */
 const MAX_TOP = 10;
 
+function addSource(
+  sources: LedgerSource[],
+  kind: LedgerSource["kind"],
+  ref: string,
+  weight: number,
+): void {
+  const existing = sources.find((entry) => entry.kind === kind && entry.ref === ref);
+  if (existing) {
+    existing.weight += weight;
+  } else {
+    sources.push({ kind, ref, weight });
+  }
+}
+
 export function buildLedger({
   funds,
   weights,
@@ -180,11 +194,7 @@ export function buildLedger({
       if (existing) {
         existing.weight += contribution;
         existing.fundTickers.add(fund.ticker);
-        existing.sources.push({
-          kind: "fund",
-          ref: fund.ticker,
-          weight: contribution,
-        });
+        addSource(existing.sources, "fund", fund.ticker, contribution);
         // Keep the name of the source that contributes most, so the label does not
         // depend on iteration order.
         if (holding.weight_bp > existing.nameWeight) {
@@ -218,11 +228,7 @@ export function buildLedger({
     if (existing) {
       existing.weight += holding.weight;
       existing.heldDirectly = true;
-      existing.sources.push({
-        kind: "security",
-        ref: holding.ticker,
-        weight: holding.weight,
-      });
+      addSource(existing.sources, "security", holding.ticker, holding.weight);
       // The registered SEC title wins for a company the visitor owns outright: it
       // is the name the confirmation step showed them.
       existing.name = holding.name;

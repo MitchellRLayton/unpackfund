@@ -184,4 +184,21 @@ describe("the invariant", () => {
       expect(result.matchedWeight).toBeCloseTo(total, 12);
     }
   });
+
+  it("scales mixed long+short sources on one company so coreDisjoint >= core >= 1 (F08)", () => {
+    // Company 1: +0.80 long from Fund A, -0.30 short from Fund B -> net +0.50
+    // Company 2: +0.50 long from Fund B
+    const result = effectiveHoldings({
+      companies: [
+        { weight: 0.5, sources: [{ weight: 0.8 }, { weight: -0.3 }] },
+        { weight: 0.5, sources: [{ weight: 0.5 }] },
+      ],
+      unmatchedWeight: 0,
+      unmatchedPositions: 0,
+    });
+    expect(result.core).toBeCloseTo(2, 12);
+    expect(result.coreDisjoint).toBeCloseTo(2, 12);
+    expect(result.broad).toBeCloseTo(2, 12);
+    expect(result.broadDisjoint).toBeCloseTo(2, 12);
+  });
 });

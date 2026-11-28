@@ -142,10 +142,11 @@ export function verdictLine(ratio: number | null, ticker: string): string | null
   return `About as diversified as ${ticker}.`;
 }
 
-/** The ten largest companies' share of the whole portfolio, in percent. */
+/** The ten largest positive companies' share of the whole portfolio, in percent. */
 export function top10WeightPct(rows: readonly LedgerRow[]): number | null {
   if (rows.length === 0) return null;
-  const largest = [...rows]
+  const largest = rows
+    .filter((row) => row.weight > 0)
     .sort((a, b) => b.weight - a.weight)
     .slice(0, 10)
     .reduce((sum, row) => sum + row.weight, 0);

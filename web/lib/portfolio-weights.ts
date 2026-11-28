@@ -144,6 +144,34 @@ export function centsToBp(cents: number, totalCents: number): number {
   return Math.round((cents * FULL_ALLOCATION_BP) / totalCents);
 }
 
+/**
+ * Allocate integer basis points summing to `targetTotalBp` via largest-remainder rounding
+ * so dollar-to-percent conversions of a whole portfolio always sum to 10,000 bp.
+ */
+export function allocateBasisPoints(
+  amounts: readonly number[],
+  denominator: number,
+  targetTotalBp: number,
+): number[] {
+  if (amounts.length === 0) return [];
+  if (denominator <= 0 || targetTotalBp <= 0) return amounts.map(() => 0);
+  const parts = amounts.map((amount, index) => {
+    const exact = (Math.max(0, amount) * FULL_ALLOCATION_BP) / denominator;
+    const floor = Math.floor(exact);
+    return { index, floor, rem: exact - floor };
+  });
+  const allocated = parts.reduce((sum, part) => sum + part.floor, 0);
+  let left = Math.max(0, targetTotalBp - allocated);
+  const byRemainder = [...parts].sort((a, b) => b.rem - a.rem || a.index - b.index);
+  const out = parts.map((part) => part.floor);
+  for (const part of byRemainder) {
+    if (left <= 0) break;
+    out[part.index] = (out[part.index] ?? 0) + 1;
+    left -= 1;
+  }
+  return out;
+}
+
 /** Convert every entry of a portfolio when the visitor flips the toggle. */
 export function convertMode(
   from: EntryMode,
@@ -151,11 +179,16 @@ export function convertMode(
   entries: PortfolioEntry[],
 ): PortfolioEntry[] {
   if (from === to) return entries;
+  if (to === "usd") {
+    return entries.map((entry) => ({ ...entry, amount: bpToCents(entry.amount) }));
+  }
   const total = totalAmount(from, entries);
-  return entries.map((entry) => ({
-    ...entry,
-    amount: to === "usd" ? bpToCents(entry.amount) : centsToBp(entry.amount, total),
-  }));
+  const bps = allocateBasisPoints(
+    entries.map((entry) => entry.amount),
+    total,
+    FULL_ALLOCATION_BP,
+  );
+  return entries.map((entry, index) => ({ ...entry, amount: bps[index] ?? 0 }));
 }
 
 /** Equal split of the whole portfolio across `entries`, as integers summing to 10,000. */
