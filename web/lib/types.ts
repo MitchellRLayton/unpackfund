@@ -76,7 +76,7 @@ export interface ReleaseDescriptor {
        * shard, with the index and then the shard hash-checked; a release without the
        * key is read from `companies/{id}.json` exactly as before. The index is a
        * separate object so the pointer — fetched on every page load and served
-       * `no-cache` — stays about a kilobyte instead of carrying 512 inline hashes
+       * `no-cache` — costs it 177 B instead of carrying 512 inline hashes (76 kB)
        * (ADR-0031's 2026-11-28 amendment). No `schema_version` moves for either
        * reader, which is what lets the app ship before the data does — and what makes
        * a rollback to the old layout a pointer change, not a deploy

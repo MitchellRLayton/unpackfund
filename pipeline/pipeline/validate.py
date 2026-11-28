@@ -1095,7 +1095,13 @@ def _company_records(
     the descriptor's `{bytes, sha256}`, the shard's own identity, and that every company sits
     at the shard its own id computes.
     """
-    plan = ((descriptor.get("objects") or {}).get("companies") or {}).get("shards")
+    companies_block = (descriptor.get("objects") or {}).get("companies") or {}
+    if "shards" in companies_block and not isinstance(companies_block.get("shards"), dict):
+        # Present but malformed is not "absent": treating it as absent made a broken
+        # release validate clean while the web refuses every company page.
+        report.fail("companies.shards.descriptor", "objects.companies.shards is not an object")
+        return {}, "shards"
+    plan = companies_block.get("shards")
     if not isinstance(plan, dict):
         records: dict[str, dict[str, Any]] = {}
         for path in sorted((release_dir / "companies").glob("*.json")):
@@ -1121,7 +1127,7 @@ def _company_records(
 
     # The pointer describes a separate index object (`companies/shards.json`): its own hash is
     # in the pointer, and the 512 per-shard hashes live inside it, so the pointer stays ~1 kB
-    # on every page load (ADR-0031's 2026-11-28 amendment). Verify the index like any other
+    # on every page load (ADR-0031's 2026-11-28 amendment: ~180 B instead of ~76 kB). Verify the index like any other
     # described object before trusting a single shard entry from it.
     relative = plan.get("path") if isinstance(plan, dict) else None
     if not isinstance(relative, str):
@@ -1158,8 +1164,11 @@ def _company_records(
     if not isinstance(files, dict):
         report.fail("companies.shards.index", f"{relative} has no files object")
         return {}, "shards"
-    if prefix != catalogue_mod.COMPANY_SHARD_PREFIX:
+    # The prefix is the contract's constant and nothing else: only it is ever joined to a
+    # path, so a wrong or non-string value is reported instead of becoming one.
+    if not isinstance(prefix, str) or prefix != catalogue_mod.COMPANY_SHARD_PREFIX:
         report.fail("companies.shards.prefix", repr(prefix))
+        return {}, "shards"
     if index_document.get("count") != catalogue_mod.COMPANY_SHARD_COUNT:
         report.fail(
             "companies.shards.count",

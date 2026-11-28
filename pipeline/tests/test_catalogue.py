@@ -228,7 +228,79 @@ def test_the_pointer_stays_small_because_the_shard_hashes_live_in_the_index(tmp_
         entry = descriptor["objects"]["companies"]["shards"]
         assert set(entry) == {"path", "bytes", "sha256"}
         assert entry["path"] == catalogue.COMPANY_SHARD_INDEX
-        assert entry["bytes"] <= 4096  # the index object itself is fetched lazily
+        # The real guard: the pointer itself stays small. The inline shape made the same
+        # fixture's release.json one entry per shard bigger (78 kB at production width).
+        assert len((release_dir / "release.json").read_bytes()) < 4096
+
+
+def test_validator_rejects_a_non_string_shard_prefix(tmp_path):
+    """A malformed prefix must be a report, not a TypeError inside the validator.
+
+    The validator joins the prefix to build a shard path, so a value that is not the
+    contract's string has to be refused before the join.
+    """
+    release_dir = write_release(tmp_path, [fund_document()])
+    index_path = release_dir / catalogue.COMPANY_SHARD_INDEX
+    index = json.loads(index_path.read_text())
+    index["prefix"] = None
+    index_body = catalogue.compact_bytes(index)
+    index_path.write_bytes(index_body)
+    descriptor_path = release_dir / "release.json"
+    descriptor = json.loads(descriptor_path.read_text())
+    descriptor["objects"]["companies"]["shards"] = {
+        "path": catalogue.COMPANY_SHARD_INDEX,
+        "bytes": len(index_body),
+        "sha256": hashlib.sha256(index_body).hexdigest(),
+    }
+    descriptor_path.write_bytes(canonical_bytes(descriptor))
+    assert validate.validate(release_dir) == 1
+
+
+def test_validator_rejects_a_shards_block_that_is_not_an_object(tmp_path):
+    """Present but malformed is not absent: the web would refuse every company page."""
+    release_dir = write_release(tmp_path, [fund_document()], company_layout="both")
+    descriptor_path = release_dir / "release.json"
+    descriptor = json.loads(descriptor_path.read_text())
+    descriptor["objects"]["companies"]["shards"] = ["not", "an", "object"]
+    descriptor_path.write_bytes(canonical_bytes(descriptor))
+    assert validate.validate(release_dir) == 1
+
+
+def test_validator_rejects_a_wrong_index_count(tmp_path):
+    release_dir = write_release(tmp_path, [fund_document()])
+    index_path = release_dir / catalogue.COMPANY_SHARD_INDEX
+    index = json.loads(index_path.read_text())
+    index["count"] = 511
+    index_body = catalogue.compact_bytes(index)
+    index_path.write_bytes(index_body)
+    descriptor_path = release_dir / "release.json"
+    descriptor = json.loads(descriptor_path.read_text())
+    descriptor["objects"]["companies"]["shards"] = {
+        "path": catalogue.COMPANY_SHARD_INDEX,
+        "bytes": len(index_body),
+        "sha256": hashlib.sha256(index_body).hexdigest(),
+    }
+    descriptor_path.write_bytes(canonical_bytes(descriptor))
+    assert validate.validate(release_dir) == 1
+
+
+def test_read_release_refuses_a_shard_that_disagrees_with_the_index(tmp_path):
+    from pipeline import release as release_mod
+
+    release_dir = write_release(tmp_path, [fund_document()])
+    shard = next((release_dir / "companies" / "s").glob("*.json"))
+    shard.write_bytes(shard.read_bytes() + b" ")
+    with pytest.raises(release_mod.ReleaseError):
+        release_mod.read_release(release_dir)
+
+
+def test_read_release_refuses_an_extra_shard_file(tmp_path):
+    from pipeline import release as release_mod
+
+    release_dir = write_release(tmp_path, [fund_document()])
+    (release_dir / "companies" / "s" / "1ff.json").write_text("{}")
+    with pytest.raises(release_mod.ReleaseError):
+        release_mod.read_release(release_dir)
 
 
 def test_read_release_refuses_a_shard_index_that_disagrees_with_the_pointer(tmp_path):

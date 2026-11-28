@@ -8,6 +8,7 @@ import {
   clearShardCache,
   COMPANY_SHARD_COUNT,
   companyShardFor,
+  COMPANY_SHARD_PREFIX,
   loadAliases,
   loadBenchmark,
   loadCompany,
@@ -568,7 +569,7 @@ describe("loadCompany", () => {
       schema_version: 1,
       kind: "company_shard_index",
       as_of: RELEASE.as_of,
-      prefix: "companies/s/",
+      prefix: COMPANY_SHARD_PREFIX,
       count: COMPANY_SHARD_COUNT,
       files: {
         [fileShard]: {
@@ -731,6 +732,31 @@ describe("loadCompany", () => {
     await expect(loadCompany(release, "c_0001792267", host)).rejects.toMatchObject({
       kind: "missing-fund",
     });
+  });
+
+  it("costs exactly an index fetch and a shard fetch on a first open", async () => {
+    const { release, host } = await withCompanyShard();
+    const calls: string[] = [];
+    await loadCompany(release, "c_0001792267", async (url) => {
+      calls.push(url);
+      return host(url);
+    });
+    expect(calls).toEqual([
+      expect.stringMatching(/companies\/shards\.json$/),
+      expect.stringMatching(/companies\/s\/0b8\.json$/),
+    ]);
+  });
+
+  it("does not remember a failed index fetch", async () => {
+    // A transient failure must not disable company pages: the rejection is removed from
+    // the cache, so the next open re-fetches.
+    const { release } = await withCompanyShard();
+    await expect(
+      loadCompany(release, "c_0001792267", releaseHost({})),
+    ).rejects.toBeTruthy();
+    const { host } = await withCompanyShard();
+    const company = await loadCompany(release, "c_0001792267", host);
+    expect(company.name).toBe("Burning Rock Biotech Ltd.");
   });
 
   it("costs one index fetch for two companies, cached per release", async () => {
