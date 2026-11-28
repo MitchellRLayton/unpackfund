@@ -370,7 +370,10 @@ def test_the_band_counts_must_add_up_to_the_caps(tmp_path, document, capsys):
     assert "sizes.band_counts" in capsys.readouterr().out
 
 
-def test_a_browser_object_beside_the_shards_is_not_a_company(tmp_path, document):
+@pytest.mark.parametrize("company_layout", ["shards", "files"])
+def test_a_browser_object_beside_the_shards_is_not_a_company(
+    tmp_path, document, company_layout
+):
     """``companies/`` holds company records *and* browser objects, and only records are companies.
 
     The count gate compares the countries object's ``counts.companies`` with the shard
@@ -378,13 +381,16 @@ def test_a_browser_object_beside_the_shards_is_not_a_company(tmp_path, document)
     2026-11-07 refresh fail by exactly one company, so the shape of the file name is the
     filter and this test holds it.
     """
-    probe = write_release(tmp_path / "probe", [document])
+    probe = write_release(
+        tmp_path / "probe", [document], company_layout=company_layout
+    )
     company_ids = sorted(company_records(probe))
     assert company_ids, "the fixture release publishes at least one company record"
     release_dir = write_release(
         tmp_path / "release",
         [document],
         countries={company_id: "US" for company_id in company_ids},
+        company_layout=company_layout,
     )
     write_sizes(release_dir, sizes_payload())
     assert validate.validate(release_dir) == 0

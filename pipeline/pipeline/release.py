@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import time
 import os
 import sys
@@ -204,6 +205,37 @@ def _described_objects(
     return found
 
 
+def _prefix_family_files(objects: dict, depth: int = 0) -> list[tuple[str, str, dict]]:
+    """``{prefix, files: {key: {bytes, sha256}}}`` blocks, with the label to name them by.
+
+    The packed company shards are described this way (ADR-0031) rather than as 512
+    ``{path, bytes, sha256}`` entries: the prefix is stated once and each entry is keyed by
+    its shard, because a full path per shard would be most of the pointer's weight. The
+    generic `_described_objects` walk only follows entries that carry a ``path``, so a hash
+    in this shape would otherwise be published for nobody; `read_release` verifies these
+    here, where every byte's digest is already in hand. ``benchmarks`` matches this shape
+    too (it also has paths), so it is checked twice — harmless, and it costs one comparison
+    per object.
+    """
+    if not isinstance(objects, dict) or depth > MAX_DESCRIPTOR_DEPTH:
+        return []
+    found: list[tuple[str, str, dict]] = []
+    for name, block in objects.items():
+        if not isinstance(block, dict):
+            continue
+        prefix = block.get("prefix")
+        files = block.get("files")
+        if isinstance(prefix, str) and isinstance(files, dict):
+            found.append((name, prefix, files))
+        deeper = {
+            key: value
+            for key, value in block.items()
+            if isinstance(value, dict) and key != "files"
+        }
+        found.extend(_prefix_family_files(deeper, depth + 1))
+    return found
+
+
 def read_release(
     release: Path,
 ) -> tuple[dict, list[tuple[str, bytes, str]], dict]:
@@ -263,6 +295,26 @@ def read_release(
     for name, descriptor in (release_document.get("objects") or {}).items():
         for label, entry in _described_objects(name, descriptor):
             relative = entry["path"]
+            if relative not in digests:
+                raise ReleaseError(
+                    f"release.json objects.{label} names {relative}, which is not in the release"
+                )
+            body, digest = digests[relative]
+            if digest != entry.get("sha256") or len(body) != entry.get("bytes"):
+                raise ReleaseError(
+                    f"release.json objects.{label}: {relative} does not match its descriptor; "
+                    "rebuild the release"
+                )
+
+    # The prefix-and-files families are verified explicitly: their entries carry a hash but
+    # no path, so the generic walk above cannot see them (see `_prefix_family_files`).
+    for label, prefix, files in _prefix_family_files(release_document.get("objects") or {}):
+        for key, entry in files.items():
+            if not isinstance(entry, dict) or "sha256" not in entry:
+                raise ReleaseError(
+                    f"release.json objects.{label}: {key!r} is not a {{bytes, sha256}} entry"
+                )
+            relative = f"{prefix}{key}.json"
             if relative not in digests:
                 raise ReleaseError(
                     f"release.json objects.{label} names {relative}, which is not in the release"
@@ -363,9 +415,10 @@ def content_fingerprint(manifest: dict, descriptor: dict) -> str:
     make every release id differ and the skip could never fire. What it does cover: every
     fund document's hash, every descriptor object that carries a hash (catalogue, tickers,
     aliases, companies index and countries, securities shards, benchmarks), and the code
-    identity. What it does not hash directly: the per-company shards and `index/*.json`,
-    which appear as counts — they are a deterministic function of the fund documents and the
-    code (invariant I5), and both are in the payload.
+    identity. Since ADR-0031 the packed company shards carry their own `{bytes, sha256}`
+    entries, so they are hashed here like any other descriptor object; what still appears only
+    as a count is `index/*.json` and `companies/sizes.json`, which are a deterministic function
+    of the fund documents and the code (invariant I5), and both are in the payload.
 
     Two releases with the same fingerprint publish the same bytes under a different name, and
     publishing the second costs one Class A operation per object for no change. The measured
@@ -384,8 +437,8 @@ def content_fingerprint(manifest: dict, descriptor: dict) -> str:
             (str(entry.get("path")), str(entry.get("sha256"))) for entry in manifest.get("files") or []
         ),
         "objects": sorted(objects.items()),
-        # The derived families (`companies/<id>.json`, `index/*.json`, `companies/sizes.json`)
-        # are counted in the descriptor, not hashed, so nothing here proves they are the same.
+        # `index/*.json` and `companies/sizes.json` are counted in the descriptor, not hashed,
+        # so nothing here proves they are the same; the packed company shards are hashed.
         # The build is deterministic (invariant I5, `pipeline.checks`), which makes them a
         # function of the fund documents and the code — and both are in this payload. A code
         # change therefore always fingerprints differently, which is the behaviour it should have.
@@ -514,6 +567,11 @@ def write_usage(client, entries: list[dict], today: str) -> None:
 #: aggregates (1,063,061 operations in total), and a day aggregate is not one release.
 RESERVE_LOOKBACK_DAYS = 7
 
+#: A ledger row that names a release (``2026-11-18.9``), as opposed to a seed row. The seed's
+#: ``objects`` is a day's total across every operation, so it must never size one night's
+#: reserve even if the lookback window ever reaches it.
+_RELEASE_ROW_ID = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d+)?$")
+
 
 def period_end(today: str) -> str:
     """The last day of the billing period containing `today` (an ISO date).
@@ -532,6 +590,9 @@ def nights_left(today: str) -> int:
 
     On the first night of a 30-night period this is 30 (tonight plus 29); on the last it is 1.
     This is the multiplier the nightly reserve uses: it is how many writes still have to fit.
+    A manual run *after* tonight's nightly therefore reserves one night more than is really
+    left — the ledger has no event field to tell the two runs apart, and over-reserving can
+    only refuse a dispatch that would still have fitted, which the plan's risk table accepts.
     """
     return (date.fromisoformat(period_end(today)) - date.fromisoformat(today)).days + 1
 
@@ -547,7 +608,9 @@ def last_release_size(entries: list[dict], today: str) -> int:
     measured = [
         entry
         for entry in entries
-        if cutoff <= str(entry.get("date") or "") <= today and int(entry.get("objects") or 0) > 0
+        if cutoff <= str(entry.get("date") or "") <= today
+        and _RELEASE_ROW_ID.match(str(entry.get("id") or ""))
+        and int(entry.get("objects") or 0) > 0
     ]
     if not measured:
         return 0
@@ -559,15 +622,23 @@ def last_release_size(entries: list[dict], today: str) -> int:
 
 
 def window_projection(
-    *, used: int, adding: int, nights_left: int, last_release_size: int
+    *,
+    used: int,
+    adding: int,
+    nights_left: int,
+    last_release_size: int,
+    scheduled: bool,
 ) -> int:
     """The period's total at its end if every remaining night writes `last_release_size`.
 
-    `adding` is this run's release, so the nights still to come after it are
-    ``max(nights_left - 1, 0)`` — counting it in both places would double the current night.
+    ``scheduled`` decides whether tonight's nightly is already counted in ``adding``: the
+    scheduled run *is* tonight's, so the nights after it are ``nights_left - 1``. A manual
+    run leaves all ``nights_left`` scheduled nights still to come — counting only the
+    nights after today would understate the period by exactly one nightly, which is the
+    direction that lets a dispatch look safer than it is.
     """
-    nights_after = max(nights_left - 1, 0)
-    return used + adding + nights_after * last_release_size
+    nights_after = nights_left - 1 if scheduled else nights_left
+    return used + adding + max(nights_after, 0) * last_release_size
 
 
 def window_pace_line(
@@ -592,6 +663,7 @@ def window_pace_line(
         adding=adding,
         nights_left=nights_left,
         last_release_size=last_release_size,
+        scheduled=scheduled,
     )
     reserve = 0 if scheduled else nights_left * last_release_size
     parts = [
@@ -751,7 +823,11 @@ def upload_release(
         report.window_objects = used + this_release
         report.window_nights_left = nights
         report.window_projected = window_projection(
-            used=used, adding=this_release, nights_left=nights, last_release_size=last_size
+            used=used,
+            adding=this_release,
+            nights_left=nights,
+            last_release_size=last_size,
+            scheduled=scheduled,
         )
         report.window_reserve = reserve
         report.scheduled = scheduled
