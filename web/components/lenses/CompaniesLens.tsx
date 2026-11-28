@@ -555,13 +555,18 @@ export function CompaniesLens({ model }: LensProps) {
   const benchmarkActiveShare = useMemo(() => {
     if (!ledger?.benchmark) return null;
     const portfolio: Record<string, number> = {};
-    const benchmarkWeights: Record<string, number> = {};
     for (const row of ledger.rows) {
       portfolio[row.company_id] = row.weight;
+    }
+    if (model.benchmark?.weights) {
+      return activeShare(portfolio, model.benchmark.weights);
+    }
+    const benchmarkWeights: Record<string, number> = {};
+    for (const row of ledger.rows) {
       benchmarkWeights[row.company_id] = row.benchmark_weight ?? 0;
     }
     return activeShare(portfolio, benchmarkWeights);
-  }, [ledger]);
+  }, [ledger, model.benchmark]);
 
   if (gate.kind === "blocked") {
     return <LensState title={gate.title} body={gate.body} />;
@@ -601,7 +606,11 @@ export function CompaniesLens({ model }: LensProps) {
   );
 
   const current = pageOf(visible, page, PAGE_SIZE);
+  const isFiltered = query.trim().length > 0;
   const totalWeight = ledger.rows.reduce((sum, row) => sum + row.weight, 0);
+  const footerWeight = isFiltered
+    ? visible.reduce((sum, row) => sum + row.weight, 0)
+    : totalWeight;
   const suppressed = ledger.funds.filter((fund) => fund.coverage_pct < 60);
   const sortLabel = COLUMN_LABEL[effectiveSort.key];
 
@@ -926,6 +935,7 @@ export function CompaniesLens({ model }: LensProps) {
                   <tr
                     key={row.company_id}
                     data-tier={tier ?? undefined}
+                    data-direct={row.held_directly ? "true" : undefined}
                     data-country-missing={row.country === null ? "true" : undefined}
                     onClick={() => model.openCompany(row.company_id)}
                   >
@@ -1013,9 +1023,9 @@ export function CompaniesLens({ model }: LensProps) {
             <tfoot>
               <tr>
                 <th scope="row" colSpan={3}>
-                  {query.trim().length > 0 ? "Matching companies" : "All companies"}
+                  {isFiltered ? "Matching companies" : "All companies"}
                 </th>
-                <td className="num">{formatShare(totalWeight)}</td>
+                <td className="num">{formatShare(footerWeight)}</td>
                 {hasBenchmark ? <td className="num" /> : null}
                 {hasBenchmark ? <td className="num" /> : null}
                 {showStyleColumns ? <td className="num" /> : null}

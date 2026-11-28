@@ -99,7 +99,7 @@ export function useKnownRelease(): ReleaseDescriptor | null {
   return useSyncExternalStore(subscribeKnown, getKnown, getKnownServer);
 }
 
-export function useRelease(): LoadState<ReleaseDescriptor> {
+export function useRelease(enabled = true): LoadState<ReleaseDescriptor> {
   const [state, setState] = useState<LoadState<ReleaseDescriptor>>({
     status: "loading",
     data: null,
@@ -107,6 +107,7 @@ export function useRelease(): LoadState<ReleaseDescriptor> {
   });
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     loadRelease()
       .then((release) => {
@@ -121,7 +122,7 @@ export function useRelease(): LoadState<ReleaseDescriptor> {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enabled]);
 
   return state;
 }
