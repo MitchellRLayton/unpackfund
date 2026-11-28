@@ -98,3 +98,11 @@ def test_sign_changes_when_the_body_changes():
     first = sigv4.sign("PUT", url, access_key_id="A", secret_access_key="S", body=b"a", now=FROZEN)
     second = sigv4.sign("PUT", url, access_key_id="A", secret_access_key="S", body=b"b", now=FROZEN)
     assert first["authorization"] != second["authorization"]
+
+
+def test_sign_does_not_double_encode_a_preencoded_uri():
+    raw_url = "https://acct.r2.cloudflarestorage.com/bucket/my key.json"
+    encoded_url = "https://acct.r2.cloudflarestorage.com/bucket/my%20key.json"
+    signed_raw = sigv4.sign("GET", raw_url, access_key_id="A", secret_access_key="S", now=FROZEN)
+    signed_encoded = sigv4.sign("GET", encoded_url, access_key_id="A", secret_access_key="S", now=FROZEN)
+    assert signed_encoded["authorization"] == signed_raw["authorization"]

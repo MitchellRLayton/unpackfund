@@ -127,6 +127,20 @@ describe("ledgerCsv", () => {
       `${CSV_COLUMNS.join(",")}\n`,
     );
   });
+
+  it("neutralizes spreadsheet formula prefixes in exported text cells", () => {
+    const csv = ledgerCsv(
+      ledgerOf([
+        row({ ticker: "=CMD()", name: "+SUM(1,2)", weight: 0.05 }),
+        row({ ticker: "-1+1", name: "@SUM()", weight: 0.03 }),
+        row({ ticker: "\t=1", name: " =evil", weight: 0.02 }),
+      ]),
+      { as_of: "2026-11-02.1" },
+    );
+    expect(csv).toContain(`"'+SUM(1,2)",'=CMD(),`);
+    expect(csv).toContain(`'@SUM(),'-1+1,`);
+    expect(csv).toContain(`' =evil,'\t=1,`);
+  });
 });
 
 describe("ledgerCsvName", () => {

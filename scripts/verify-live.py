@@ -62,6 +62,8 @@ class Problems(list):
 
 
 def fetch(url: str) -> bytes:
+    if not url.startswith(("https://", "http://")):
+        raise RuntimeError(f"refusing non-HTTP(S) URL: {url!r}")
     last: Exception | None = None
     for attempt in range(3):
         try:

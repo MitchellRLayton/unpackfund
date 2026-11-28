@@ -268,3 +268,6 @@ playwright-report/
 !pipeline/data/
 pipeline/data/*
 !pipeline/data/mmf/
+
+# Local gh / tool cache if created inside the repo
+.xdg/

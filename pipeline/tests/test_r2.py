@@ -163,3 +163,14 @@ def test_public_retry_set_covers_the_edges_own_error_space():
 
 def test_empty_payload_hash_is_the_constant():
     assert EMPTY_PAYLOAD_SHA256 == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+def test_r2_clients_refuse_non_http_url_schemes():
+    import pytest
+
+    with pytest.raises(r2.R2Error, match="non-HTTP"):
+        r2.PublicReader("file:///etc").fetch("passwd")
+
+    client = r2.R2Client("file:///etc", "bucket", credentials=object())  # type: ignore[arg-type]
+    with pytest.raises(r2.R2Error, match="non-HTTP"):
+        client._send("GET", client.object_url("passwd"))

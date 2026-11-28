@@ -23,10 +23,20 @@
 
 import type { Ledger, LedgerSource } from "./types";
 
-/** RFC 4180: quote when the value contains a delimiter, a quote, or a newline. */
-function cell(value: string | number | boolean | null): string {
-  const text = value === null ? "" : String(value);
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+const SIGNED_NUMBER = /^[+-]\d+(?:\.\d+)?$/;
+const FORMULA_PREFIX = /^(?:[=+\-@\t\r]| +[=+\-@])/;
+
+/**
+ * RFC 4180 cell encoding with formula-injection neutralization for spreadsheets.
+ * Signed decimals (`+2.00`, `-1.50`) and JS numbers stay numeric; any free-text
+ * value starting with `=`, `+`, `-`, `@`, `\t`, or `\r` is prefixed with `'`.
+ */
+export function csvCell(value: string | number | boolean | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  const text = String(value);
+  const safe = FORMULA_PREFIX.test(text) && !SIGNED_NUMBER.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 /** Basis points and fractions both become the same two-decimal percentage. */
@@ -63,14 +73,14 @@ export function ledgerCsv(ledger: Ledger, release: { as_of: string }): string {
   for (const row of ledger.rows) {
     lines.push(
       [
-        cell(row.company_id),
-        cell(row.name),
-        cell(row.ticker),
+        csvCell(row.company_id),
+        csvCell(row.name),
+        csvCell(row.ticker),
         percent(row.weight),
-        cell(row.held_directly ? "yes" : "no"),
-        cell(row.holder_count),
-        cell(row.sources.map(describeSource).join("; ")),
-        cell(release.as_of),
+        csvCell(row.held_directly ? "yes" : "no"),
+        csvCell(row.holder_count),
+        csvCell(row.sources.map(describeSource).join("; ")),
+        csvCell(release.as_of),
       ].join(","),
     );
   }

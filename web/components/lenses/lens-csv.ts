@@ -17,6 +17,7 @@
 
 import { DEFAULT_BENCHMARK, benchmarkDelta } from "@/lib/benchmark";
 import type { EffectiveHoldings } from "@/lib/effective-holdings";
+import { csvCell } from "@/lib/export";
 import type { FeeFigure } from "@/lib/fees";
 import type { CoverageBand } from "@/lib/format";
 import { coverageBand, formatFeePct } from "@/lib/format";
@@ -25,16 +26,9 @@ import { bucketWord, TIER_WORD } from "./lens-math";
 import type { FundMixRow, MarketSplit, PairState, UntracedTotals } from "./lens-math";
 import type { Ledger, LedgerSource, UnmappedBreakdown } from "@/lib/types";
 
-/** RFC 4180: quote when the value contains a delimiter, a quote, or a newline. */
-function cell(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return "";
-  const text = String(value);
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
 /** One line. The builders join them with `\n` and end the file with one. */
 export function csvLine(values: Array<string | number | null | undefined>): string {
-  return values.map(cell).join(",");
+  return values.map(csvCell).join(",");
 }
 
 /** A fraction as the page prints a weight: `0.0123` → `1.23`. */

@@ -104,8 +104,8 @@ TOP_HOLDINGS = 25
 SAME_ISSUER_LINKS = 12
 SIMILAR_FUND_LINKS = 12
 
-#: A ticker becomes a directory name, so it must be a plain path segment.
-SAFE_TICKER = re.compile(r"^[A-Za-z0-9._-]{1,12}$")
+#: A ticker becomes a directory name, so it must be an alphanumeric-leading segment (no `.` / `..`).
+SAFE_TICKER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,11}$")
 
 #: Release-relative paths a page is built from. They are constants rather than
 #: literals at each `open()` because `RELEASE_INPUTS` below is the contract another
@@ -931,7 +931,7 @@ def _zone_source_sentence(table: dict, zone_keys: list[str] | None = None) -> st
         }
     )
     bits = [
-        f"{_esc(source)} ({long_date(as_of)})" if as_of else _esc(source)
+        f"{_esc(source)} ({_esc(long_date(as_of))})" if as_of else _esc(source)
         for source, as_of in pairs
         if source
     ]
@@ -1025,21 +1025,23 @@ def _size_section_dollars(fund: dict, table: dict) -> str:
     table_rows = []
     for key in order:
         share = 100.0 * band_bp.get(key, 0) / gross
-        segment = LEGACY_SEGMENT.get(key, key)
+        segment = _esc(LEGACY_SEGMENT.get(key, key))
+        label = _esc(SIZE_LABELS.get(key, key))
+        threshold = _esc(SIZE_THRESHOLDS.get(key, ""))
         if band_bp.get(key):
             bars.append(
                 f'<span class="bar__seg bar__seg--band-{segment}" style="width:{share:.4f}%" '
-                f'title="{SIZE_LABELS.get(key, key)}: {share:.2f}% of the fund"></span>'
+                f'title="{label}: {share:.2f}% of the fund"></span>'
             )
             legend.append(
                 f'<span class="legend__item"><span class="legend__swatch bar__seg--band-{segment}"'
-                f' aria-hidden="true"></span>{SIZE_LABELS.get(key, key)} '
+                f' aria-hidden="true"></span>{label} '
                 f'<span class="mono">{share:.2f}%</span></span>'
             )
         table_rows.append(
             "<tr>"
-            f"<td>{SIZE_LABELS.get(key, key)}</td>"
-            f"<td>{SIZE_THRESHOLDS.get(key, '')}</td>"
+            f"<td>{label}</td>"
+            f"<td>{threshold}</td>"
             f'<td class="num">{share:.2f}%</td>'
             "</tr>"
         )
@@ -1428,7 +1430,8 @@ def render_page(
     as_of_long = _esc(long_date(fund["as_of"]))
     filed_at_long = _esc(long_date(fund["filed_at"]))
     lag = fund.get("lag_days")
-    source_url = _esc(fund.get("source_url") or "")
+    raw_source_url = str(fund.get("source_url") or "")
+    source_url = _esc(raw_source_url) if raw_source_url.startswith("https://") else ""
     coverage = float(fund.get("coverage_pct") or 0.0)
     band = coverage_band(coverage)
     metrics = fund.get("metrics") or {}
@@ -1797,20 +1800,22 @@ def render_page(
     footer_source = "Form N-PORT and prospectus filings" if fees_read else "Form N-PORT"
     robots = "" if indexable else '<meta name="robots" content="noindex, follow">\n'
 
-    page_title = f"{ticker} holdings — what {name} owns"
+    raw_title = f"{fund['ticker']} holdings — what {raw_name} owns"
+    page_title = _esc(raw_title)
     page_description = (
         f"{fund['ticker']} ({raw_name}): {_plural(mapped, 'company', 'companies')}, "
         f"{coverage:.1f}% of the fund's weight mapped. Holdings as of {fund['as_of']}, "
         f"filed {fund['filed_at']}, from the fund's own SEC Form N-PORT."
     )
-    page_url = f"{SITE}/f/{ticker}/"
+    raw_url = f"{SITE}/f/{fund['ticker']}/"
+    page_url = _esc(raw_url)
     # The shell, from the one nav model both renderers read. The top bar names the
     # section, not the fund: the fund is the page's own <h1>, and printing it twice
     # would put the same words in the chrome and the content.
     model = nav_model()
     shell_sidebar = sidebar(model, release_id)
     shell_topbar = topbar(model, "Funds")
-    social = _social_meta(page_title, page_description, page_url)
+    social = _social_meta(raw_title, page_description, raw_url)
 
     return f"""<!doctype html>
 <html lang="en">

@@ -8,9 +8,7 @@ set -eu
 fail=0
 
 # 1. Staged file names that must never be committed.
-staged_files=$(git diff --cached --name-only --diff-filter=ACMR)
-
-for f in $staged_files; do
+while IFS= read -r -d '' f; do
   case "$f" in
     .env|*/.env)
       echo "pre-commit: refusing to commit '$f' — secrets live in the workspace .env only." >&2
@@ -34,14 +32,14 @@ for f in $staged_files; do
       fail=1
       ;;
   esac
-done
+done < <(git diff --cached --name-only -z --diff-filter=ACMR)
 
 # 2. Secret-shaped strings in staged content.
 # Matches well-known credential prefixes and assignment of long literal values.
 scan=$(git diff --cached -U0 -- . \
   | grep -E '^\+' \
   | grep -v -E '^\+\+\+' \
-  | grep -E -i 'sk-or-v1-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(api[_-]?key|secret|token|password)[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9/+_-]{24,}' \
+  | grep -E -i 'sk-or-v1-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(api[_-]?key|figi_cache_pepper|secret|token|password)[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9/+_-]{24,}' \
   || true)
 
 if [ -n "$scan" ]; then
@@ -52,7 +50,7 @@ if [ -n "$scan" ]; then
 fi
 
 # 3. Guard against accidentally committing multi-megabyte files.
-while read -r f; do
+while IFS= read -r -d '' f; do
   [ -n "$f" ] || continue
   [ -f "$f" ] || continue
   size=$(wc -c <"$f" | tr -d ' ')
@@ -60,9 +58,7 @@ while read -r f; do
     echo "pre-commit: '$f' is $size bytes (>5 MiB) — large binaries belong in R2, not git." >&2
     fail=1
   fi
-done <<EOF
-$staged_files
-EOF
+done < <(git diff --cached --name-only -z --diff-filter=ACMR)
 
 if [ "$fail" -ne 0 ]; then
   echo "pre-commit: blocked. Fix the items above (do not use --no-verify)." >&2

@@ -1842,3 +1842,22 @@ def test_a_pending_ticker_that_is_not_a_path_segment_is_dropped(tmp_path: Path):
     release = write_release(tmp_path, [fund()], release_id="2026-11-19.1")
     _write_pending(release, {"../evil": PENDING_MN, "MN": PENDING_MN})
     assert list(fund_pages.load_pending(release)) == ["MN"]
+
+
+def test_fund_pages_security_hardening_escapes_and_blocks_traversal():
+    assert not fund_pages.SAFE_TICKER.match(".")
+    assert not fund_pages.SAFE_TICKER.match("..")
+
+    html = fund_pages.render_page(
+        fund(name="S&P 500 <Test>", source_url="javascript:alert(1)"),
+        issuer_funds=[],
+    )
+    assert '<meta property="og:title" content="AVUV holdings — what S&amp;P 500 &lt;Test&gt; owns">' in html
+    assert "S&amp;amp;P" not in html
+    assert "javascript:alert" not in html
+
+    sentence = fund_pages._zone_source_sentence(
+        {"zones": {"us": {"source": "<img src=x>", "as_of": "<script>"}}},
+        ["us"],
+    )
+    assert "&lt;img src=x&gt;" in sentence and "&lt;script&gt;" in sentence

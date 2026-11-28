@@ -676,6 +676,13 @@ describe("CSV", () => {
     expect(csvLine([null, undefined, 0])).toBe(",,0");
   });
 
+  it("neutralizes spreadsheet formula prefixes while keeping signed numbers", () => {
+    expect(
+      csvLine(["=CMD()", "+SUM(1,2)", "-1+1", "@SUM()", "\t=1", "\r=1", " =1"]),
+    ).toBe(`'=CMD(),"'+SUM(1,2)",'-1+1,'@SUM(),'\t=1,"'\r=1",' =1`);
+    expect(csvLine(["+2.00", "-1.50", -3.25, 4.5])).toBe("+2.00,-1.50,-3.25,4.5");
+  });
+
   it("names the file after the kind, the day and the release", () => {
     expect(lensCsvName("markets", new Date("2026-11-03T12:00:00Z"), releaseAsOf)).toBe(
       "unpackfund-markets-2026-11-03-2026-11-02.7.csv",

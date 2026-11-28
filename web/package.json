@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/build-worker.mjs && next dev",
-    "build": "node scripts/build-worker.mjs && next build",
+    "build": "node scripts/build-worker.mjs && next build && node scripts/build-headers.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",

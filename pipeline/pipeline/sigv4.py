@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 from datetime import UTC, datetime
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 ALGORITHM = "AWS4-HMAC-SHA256"
 EMPTY_PAYLOAD_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -110,7 +110,10 @@ def sign(
     signed_names = sorted(to_sign_headers)
 
     scope = f"{datestamp}/{region}/{service}/aws4_request"
-    request = canonical_request(method, parts.path, parts.query, to_sign_headers, payload_hash, signed_names)
+    # Decode once before canonical_uri so an already-encoded wire path is not double-encoded.
+    request = canonical_request(
+        method, unquote(parts.path), parts.query, to_sign_headers, payload_hash, signed_names
+    )
     signature = hmac.new(
         signing_key(secret_access_key, datestamp, region, service),
         string_to_sign(amz_date, scope, hashlib.sha256(request.encode("utf-8")).hexdigest()).encode("utf-8"),
