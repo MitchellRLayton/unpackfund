@@ -300,9 +300,15 @@ jobs:
           if [ "$USE_RUNGS" = "true" ]; then
             EXTRA+=(--figi-cache "$RUNNER_TEMP/figi_cache_v1.jsonl" --isin-direct-join)
           fi
+          # The company records are published as 512 packed shards (ADR-0031): that is
+          # what keeps a nightly release near 10,400 objects instead of ~29,700. The flag
+          # is explicit even though `shards` is the builder's default, so a rollback is a
+          # one-line edit here (`both` writes one dual-read release) rather than a code
+          # change. `web` reads either layout (presence of objects.companies.shards).
           python -m pipeline.build --universe all \
             --out ../artifacts --workers 8 --progress-every 1000 \
             --release-id ${{ steps.allocate.outputs.id }} \
+            --company-shards shards \
             --pending-funds \
             ${EXTRA[@]+"${EXTRA[@]}"}
 
