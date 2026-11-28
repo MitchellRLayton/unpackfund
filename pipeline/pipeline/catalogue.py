@@ -73,6 +73,16 @@ COMPANY_SHARD_PREFIX = "companies/s/"
 #: this object is a different shape with a different reader.
 COMPANY_SHARD_SCHEMA_VERSION = 1
 
+#: The object that names every packed shard and its hash. It is a *separate* described object
+#: rather than 512 entries in `release.json`, because the pointer is fetched on every page load
+#: and is served `no-cache`: inline hashes cost it ~77 kB raw / ~24 kB gzipped, which this buys
+#: back for one more object a night (ADR-0031's 2026-11-28 amendment). The web reads it lazily,
+#: only when a company drawer opens.
+COMPANY_SHARD_INDEX = "companies/shards.json"
+
+#: The shard index's own version, separate from a shard body's.
+COMPANY_SHARD_INDEX_SCHEMA_VERSION = 1
+
 #: How a release may publish company records. `files` is the pre-2026-11-28 layout, `shards`
 #: is the packed one, and `both` is the one-release dual-write the rollout allows.
 COMPANY_SHARD_LAYOUTS = ("files", "both", "shards")
@@ -243,14 +253,14 @@ def company_shard_for(company_id: str) -> str:
     return f"{int.from_bytes(digest[-2:], 'big') % COMPANY_SHARD_COUNT:03x}"
 
 
-def company_shard_bytes(document: dict[str, Any]) -> bytes:
-    """Compact bytes for a packed shard: fixed key order, no whitespace, trailing newline.
+def compact_bytes(document: dict[str, Any]) -> bytes:
+    """Compact bytes for a packed browser object: fixed key order, no whitespace, newline.
 
     Deliberately not ``artifact.canonical_bytes``: that one is indented because a fund
     document is diffed by humans, and indentation is ~2.5x the bytes for the same data.
-    A shard is fetched by a browser and read by nothing (``companies/countries.json`` and
-    ``benchmarks.canonical_bytes`` make the same call); byte stability comes from the fixed
-    key order and the sorted maps, not the whitespace.
+    These objects are fetched by a browser and read by nothing, so their job is to be small
+    (``companies/countries.json`` and ``benchmarks.canonical_bytes`` make the same call);
+    byte stability comes from the fixed key order and the sorted maps, not the whitespace.
     """
     return (json.dumps(document, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
 
@@ -287,16 +297,19 @@ def pack_company_shards(
     return dict(sorted(packed.items()))
 
 
-def company_shard_descriptor(
-    shard_files: Mapping[str, dict[str, Any]]
+def company_shard_index_object(
+    as_of: str, shard_files: Mapping[str, dict[str, Any]]
 ) -> dict[str, Any]:
-    """The descriptor block for the packed layout; presence is the client's switch.
+    """The shard index's body: every non-empty shard and the two facts a client verifies.
 
-    Only non-empty shards are listed, and each entry carries the two facts a client needs to
-    verify what it fetched. The path is ``prefix + key + ".json"`` — 512 full paths would be
-    most of the pointer's weight for information the prefix already gives.
+    Only non-empty shards are listed; the path is ``prefix + key + ".json"``, because the
+    prefix is stated once. Both this object and each shard are fetched by a browser, so the
+    body is compact (`compact_bytes`) and its own hash is what the pointer carries.
     """
     return {
+        "schema_version": COMPANY_SHARD_INDEX_SCHEMA_VERSION,
+        "kind": "company_shard_index",
+        "as_of": as_of,
         "prefix": COMPANY_SHARD_PREFIX,
         "count": COMPANY_SHARD_COUNT,
         "files": dict(sorted(shard_files.items())),
@@ -433,14 +446,24 @@ def write_release_objects(
     if company_layout in ("shards", "both"):
         for key, document in pack_company_shards(release, company_shards).items():
             relative = f"{COMPANY_SHARD_PREFIX}{key}.json"
-            body = company_shard_bytes(document)
+            body = compact_bytes(document)
             target = release_dir / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(body)
             sizes[relative] = len(body)
-            # `{bytes, sha256}` and no `path`: the client builds the path from the prefix,
-            # and 512 full paths would be most of the pointer's weight.
             shard_files[key] = {"bytes": len(body), "sha256": sha256_hex(body)}
+    shard_index_entry: dict[str, Any] | None = None
+    if shard_files:
+        index_body = compact_bytes(company_shard_index_object(release, shard_files))
+        index_target = release_dir / COMPANY_SHARD_INDEX
+        index_target.parent.mkdir(parents=True, exist_ok=True)
+        index_target.write_bytes(index_body)
+        sizes[COMPANY_SHARD_INDEX] = len(index_body)
+        shard_index_entry = {
+            "path": COMPANY_SHARD_INDEX,
+            "bytes": len(index_body),
+            "sha256": sha256_hex(index_body),
+        }
     company_files_written = len(company_shards) if company_layout in ("files", "both") else 0
 
     # The company→country map the ledger tags rows with (operator's instruction,
@@ -541,14 +564,12 @@ def write_release_objects(
                 "index": company_index_entry,
                 "prefix": "companies/",
                 "count": len(company_shards),
-                # Presence is the switch: a client that finds `shards` reads them, and one
-                # that does not reads `companies/{id}.json` as it always has (dual read,
-                # data-contract-and-release §8). The 2026-11-28 nightly publishes shards.
-                **(
-                    {"shards": company_shard_descriptor(shard_files)}
-                    if shard_files
-                    else {}
-                ),
+                # Presence is the switch: a client that finds `shards` reads the shard index
+                # and then a shard, and one that does not reads `companies/{id}.json` as it
+                # always has (dual read, data-contract-and-release §8). This is a normal
+                # described object (`path`, `bytes`, `sha256`), so the generic descriptor walk
+                # verifies it before upload — the 512 per-shard hashes live inside it.
+                **({"shards": shard_index_entry} if shard_index_entry else {}),
                 **({"countries": countries_entry} if countries_entry else {}),
             },
             "aliases": {
@@ -607,6 +628,8 @@ def write_release_objects(
 
 __all__ = [
     "COMPANY_SHARD_COUNT",
+    "COMPANY_SHARD_INDEX",
+    "COMPANY_SHARD_INDEX_SCHEMA_VERSION",
     "COMPANY_SHARD_LAYOUTS",
     "COMPANY_SHARD_PREFIX",
     "COMPANY_SHARD_SCHEMA_VERSION",
@@ -614,10 +637,10 @@ __all__ = [
     "SHARD_OTHER",
     "alias_object",
     "catalogue_object",
+    "compact_bytes",
     "company_objects",
-    "company_shard_bytes",
-    "company_shard_descriptor",
     "company_shard_for",
+    "company_shard_index_object",
     "encode",
     "gzip_ratio",
     "index_shards",

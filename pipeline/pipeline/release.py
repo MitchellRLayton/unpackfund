@@ -220,35 +220,45 @@ def _described_objects(
     return found
 
 
-def _prefix_family_files(objects: dict, depth: int = 0) -> list[tuple[str, str, dict]]:
-    """``{prefix, files: {key: {bytes, sha256}}}`` blocks, with the label to name them by.
+def _verify_company_shard_index(
+    digests: dict[str, tuple[bytes, str]], release_document: dict
+) -> None:
+    """Resolve the packed-shard index to the shard files it names, and verify each one.
 
-    The packed company shards are described this way (ADR-0031) rather than as 512
-    ``{path, bytes, sha256}`` entries: the prefix is stated once and each entry is keyed by
-    its shard, because a full path per shard would be most of the pointer's weight. The
-    generic `_described_objects` walk only follows entries that carry a ``path``, so a hash
-    in this shape would otherwise be published for nobody; `read_release` verifies these
-    here, where every byte's digest is already in hand. ``benchmarks`` matches this shape
-    too (it also has paths), so it is checked twice — harmless, and it costs one comparison
-    per object.
+    `release.json` describes `companies/shards.json` like any other object — the generic walk
+    checks that one — and the 512 per-shard hashes live inside it so the pointer stays small.
+    This is the one place that follows the indirection, so a shard whose bytes disagree with
+    the release is refused before the first `PutObject` rather than in a browser.
     """
-    if not isinstance(objects, dict) or depth > MAX_DESCRIPTOR_DEPTH:
-        return []
-    found: list[tuple[str, str, dict]] = []
-    for name, block in objects.items():
-        if not isinstance(block, dict):
-            continue
-        prefix = block.get("prefix")
-        files = block.get("files")
-        if isinstance(prefix, str) and isinstance(files, dict):
-            found.append((name, prefix, files))
-        deeper = {
-            key: value
-            for key, value in block.items()
-            if isinstance(value, dict) and key != "files"
-        }
-        found.extend(_prefix_family_files(deeper, depth + 1))
-    return found
+    block = ((release_document.get("objects") or {}).get("companies") or {}).get("shards")
+    if not isinstance(block, dict) or not isinstance(block.get("path"), str):
+        return
+    index_bytes = digests.get(block["path"])
+    if index_bytes is None:
+        return  # the generic walk already refused a described object that is absent
+    try:
+        index = json.loads(index_bytes[0])
+    except ValueError as error:
+        raise ReleaseError(f"{block['path']} is not JSON ({error})") from error
+    if not isinstance(index, dict):
+        raise ReleaseError(f"{block['path']} is not a JSON object")
+    prefix = index.get("prefix")
+    files = index.get("files")
+    if not isinstance(prefix, str) or not isinstance(files, dict):
+        raise ReleaseError(f"{block['path']} does not describe shard files")
+    for key, entry in files.items():
+        relative = f"{prefix}{key}.json"
+        if relative not in digests:
+            raise ReleaseError(f"{block['path']} names {relative}, which is not in the release")
+        shard_body, digest = digests[relative]
+        if (
+            not isinstance(entry, dict)
+            or entry.get("sha256") != digest
+            or entry.get("bytes") != len(shard_body)
+        ):
+            raise ReleaseError(
+                f"{block['path']}: {relative} does not match the index; rebuild the release"
+            )
 
 
 def read_release(
@@ -321,25 +331,7 @@ def read_release(
                     "rebuild the release"
                 )
 
-    # The prefix-and-files families are verified explicitly: their entries carry a hash but
-    # no path, so the generic walk above cannot see them (see `_prefix_family_files`).
-    for label, prefix, files in _prefix_family_files(release_document.get("objects") or {}):
-        for key, entry in files.items():
-            if not isinstance(entry, dict) or "sha256" not in entry:
-                raise ReleaseError(
-                    f"release.json objects.{label}: {key!r} is not a {{bytes, sha256}} entry"
-                )
-            relative = f"{prefix}{key}.json"
-            if relative not in digests:
-                raise ReleaseError(
-                    f"release.json objects.{label} names {relative}, which is not in the release"
-                )
-            body, digest = digests[relative]
-            if digest != entry.get("sha256") or len(body) != entry.get("bytes"):
-                raise ReleaseError(
-                    f"release.json objects.{label}: {relative} does not match its descriptor; "
-                    "rebuild the release"
-                )
+    _verify_company_shard_index(digests, release_document)
 
     order = ["release.json", "manifest.json"]
     objects: list[tuple[str, bytes, str]] = [
@@ -432,10 +424,11 @@ def content_fingerprint(manifest: dict, descriptor: dict) -> str:
     make every release id differ and the skip could never fire. What it does cover: every
     fund document's hash, every descriptor object that carries a hash (catalogue, tickers,
     aliases, companies index and countries, securities shards, benchmarks), and the code
-    identity. Since ADR-0031 the packed company shards carry their own `{bytes, sha256}`
-    entries, so they are hashed here like any other descriptor object; what still appears only
-    as a count is `index/*.json` and `companies/sizes.json`, which are a deterministic function
-    of the fund documents and the code (invariant I5), and both are in the payload.
+    identity. Since ADR-0031 the packed company shards are hashed in their own index object
+    (`companies/shards.json`), which the descriptor names, so they are covered indirectly like
+    any other described object; what still appears only as a count is `index/*.json` and
+    `companies/sizes.json`, which are a deterministic function of the fund documents and the
+    code (invariant I5), and both are in the payload.
 
     Two releases with the same fingerprint publish the same bytes under a different name, and
     publishing the second costs one Class A operation per object for no change. The measured
@@ -455,7 +448,8 @@ def content_fingerprint(manifest: dict, descriptor: dict) -> str:
         ),
         "objects": sorted(objects.items()),
         # `index/*.json` and `companies/sizes.json` are counted in the descriptor, not hashed,
-        # so nothing here proves they are the same; the packed company shards are hashed.
+        # so nothing here proves they are the same; the packed shards are covered through
+        # `companies/shards.json`, whose hash the descriptor carries.
         # The build is deterministic (invariant I5, `pipeline.checks`), which makes them a
         # function of the fund documents and the code — and both are in this payload. A code
         # change therefore always fingerprints differently, which is the behaviour it should have.
