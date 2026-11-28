@@ -1113,16 +1113,51 @@ def _company_records(
         report.ok("companies.layout", f"per-company files, {len(records):,} record(s)")
         return records, "files"
 
-    files = plan.get("files")
-    if not isinstance(files, dict):
-        report.fail("companies.shards", "objects.companies.shards has no files object")
+    # The pointer describes a separate index object (`companies/shards.json`): its own hash is
+    # in the pointer, and the 512 per-shard hashes live inside it, so the pointer stays ~1 kB
+    # on every page load (ADR-0031's 2026-11-28 amendment). Verify the index like any other
+    # described object before trusting a single shard entry from it.
+    relative = plan.get("path") if isinstance(plan, dict) else None
+    if not isinstance(relative, str):
+        report.fail(
+            "companies.shards.descriptor",
+            "objects.companies.shards is not a {path, bytes, sha256} object",
+        )
         return {}, "shards"
-    if plan.get("prefix") != catalogue_mod.COMPANY_SHARD_PREFIX:
-        report.fail("companies.shards.prefix", repr(plan.get("prefix")))
-    if plan.get("count") != catalogue_mod.COMPANY_SHARD_COUNT:
+    index_path = release_dir / relative
+    if not index_path.is_file():
+        report.fail("companies.shards.index", f"{relative} is described but absent")
+        return {}, "shards"
+    index_body = index_path.read_bytes()
+    if plan.get("bytes") != len(index_body) or plan.get("sha256") != hashlib.sha256(index_body).hexdigest():
+        report.fail("companies.shards.index", f"{relative} does not match its descriptor")
+        return {}, "shards"
+    try:
+        index_document = json.loads(index_body)
+    except ValueError:
+        report.fail("companies.shards.index", f"{relative} is not JSON")
+        return {}, "shards"
+    if not isinstance(index_document, dict):
+        report.fail("companies.shards.index", f"{relative} is not a JSON object")
+        return {}, "shards"
+    if (
+        index_document.get("kind") != "company_shard_index"
+        or index_document.get("schema_version") != catalogue_mod.COMPANY_SHARD_INDEX_SCHEMA_VERSION
+        or index_document.get("as_of") != release_dir.name
+    ):
+        report.fail("companies.shards.index", f"{relative}: kind/schema/as_of disagrees")
+        return {}, "shards"
+    files = index_document.get("files")
+    prefix = index_document.get("prefix")
+    if not isinstance(files, dict):
+        report.fail("companies.shards.index", f"{relative} has no files object")
+        return {}, "shards"
+    if prefix != catalogue_mod.COMPANY_SHARD_PREFIX:
+        report.fail("companies.shards.prefix", repr(prefix))
+    if index_document.get("count") != catalogue_mod.COMPANY_SHARD_COUNT:
         report.fail(
             "companies.shards.count",
-            f"{plan.get('count')!r} != {catalogue_mod.COMPANY_SHARD_COUNT}",
+            f"{index_document.get('count')!r} != {catalogue_mod.COMPANY_SHARD_COUNT}",
         )
     records = {}
     placed: dict[str, str] = {}
@@ -1136,7 +1171,7 @@ def _company_records(
         if not re.fullmatch(r"[01][0-9a-f]{2}", key):
             report.fail("companies.shards.key", f"{key!r} is not a shard key in 000..1ff")
             continue
-        path = release_dir / catalogue_mod.COMPANY_SHARD_PREFIX / f"{key}.json"
+        path = release_dir / prefix / f"{key}.json"
         if not path.is_file():
             report.fail("companies.shards.file", f"shard {key} is described but absent")
             continue
@@ -1192,7 +1227,7 @@ def _company_records(
                 continue
             records[company_id] = record
             placed[company_id] = key
-    shard_dir = release_dir / catalogue_mod.COMPANY_SHARD_PREFIX
+    shard_dir = release_dir / prefix
     on_disk = {path.stem for path in shard_dir.glob("*.json")} if shard_dir.is_dir() else set()
     if on_disk != set(files):
         report.fail(

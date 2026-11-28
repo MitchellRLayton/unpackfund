@@ -148,17 +148,28 @@ def test_release_descriptor_describes_the_bytes_beside_it(tmp_path):
     assert descriptor["objects"]["tickers"]["bytes"] == (release_dir / "tickers.json").stat().st_size
     assert descriptor["objects"]["companies"]["count"] == len(company_records(release_dir))
     assert descriptor["objects"]["fund_index"]["shards"] == ["T"]
-    # The packed layout (ADR-0031): the descriptor names every non-empty shard and the
-    # hash of each, so a client verifies the bytes it fetched before reading a company.
-    shards = descriptor["objects"]["companies"]["shards"]
-    assert shards["prefix"] == "companies/s/"
-    assert shards["count"] == 512
-    assert shards["files"], "the fixture release publishes at least one packed shard"
-    for key, entry in shards["files"].items():
+    # The packed layout (ADR-0031 + its 2026-11-28 amendment): the pointer describes one
+    # small index object, and the 512 per-shard hashes live inside it — the pointer is fetched
+    # on every page load, so inline entries would cost it ~77 kB raw.
+    entry = descriptor["objects"]["companies"]["shards"]
+    assert set(entry) == {"path", "bytes", "sha256"}, "the pointer carries one object entry"
+    assert entry["path"] == "companies/shards.json"
+    index_path = release_dir / entry["path"]
+    index_body = index_path.read_bytes()
+    assert entry["bytes"] == len(index_body)
+    assert entry["sha256"] == hashlib.sha256(index_body).hexdigest()
+    index = json.loads(index_body)
+    assert index["kind"] == "company_shard_index"
+    assert index["schema_version"] == 1
+    assert index["as_of"] == release_dir.name
+    assert index["prefix"] == "companies/s/"
+    assert index["count"] == 512
+    assert index["files"], "the fixture release publishes at least one packed shard"
+    for key, shard_entry in index["files"].items():
         path = release_dir / "companies" / "s" / f"{key}.json"
         body = path.read_bytes()
-        assert entry["bytes"] == len(body)
-        assert entry["sha256"] == hashlib.sha256(body).hexdigest()
+        assert shard_entry["bytes"] == len(body)
+        assert shard_entry["sha256"] == hashlib.sha256(body).hexdigest()
     # The per-company files are not written by the packed layout.
     assert not list((release_dir / "companies").glob("c_*.json"))
 
@@ -203,6 +214,39 @@ def test_a_partial_dual_write_release_fails(tmp_path):
     assert validate.validate(release_dir) == 1
 
 
+def test_the_pointer_stays_small_because_the_shard_hashes_live_in_the_index(tmp_path):
+    """The regression this shape exists for: 512 inline entries made every page load heavier.
+
+    `release.json` is served `no-cache` and read before anything else, so its size is a page
+    weight, not a detail. The pointer must describe the index, never the shards.
+    """
+    for layout in ("shards", "both"):
+        release_dir = write_release(
+            tmp_path / layout, [fund_document()], company_layout=layout
+        )
+        descriptor = json.loads((release_dir / "release.json").read_text())
+        entry = descriptor["objects"]["companies"]["shards"]
+        assert set(entry) == {"path", "bytes", "sha256"}
+        assert entry["path"] == catalogue.COMPANY_SHARD_INDEX
+        assert entry["bytes"] <= 4096  # the index object itself is fetched lazily
+
+
+def test_read_release_refuses_a_shard_index_that_disagrees_with_the_pointer(tmp_path):
+    from pipeline import release as release_mod
+
+    release_dir = write_release(tmp_path, [fund_document()])
+    index_path = release_dir / catalogue.COMPANY_SHARD_INDEX
+    index_path.write_bytes(index_path.read_bytes() + b" ")
+    with pytest.raises(release_mod.ReleaseError):
+        release_mod.read_release(release_dir)
+
+
+def test_validator_rejects_a_missing_shard_index(tmp_path):
+    release_dir = write_release(tmp_path, [fund_document()])
+    (release_dir / catalogue.COMPANY_SHARD_INDEX).unlink()
+    assert validate.validate(release_dir) == 1
+
+
 def test_validator_rejects_a_missing_shard_file(tmp_path):
     release_dir = write_release(tmp_path, [fund_document()])
     next((release_dir / "companies" / "s").glob("*.json")).unlink()
@@ -227,13 +271,21 @@ def test_validator_rejects_a_company_at_the_wrong_shard_key(tmp_path):
     target = release_dir / "companies" / "s" / "000.json"
     document = json.loads(source.read_text())
     document["shard"] = "000"
-    body = catalogue.company_shard_bytes(document)
+    body = catalogue.compact_bytes(document)
     target.write_bytes(body)
     source.unlink()
+    index_path = release_dir / catalogue.COMPANY_SHARD_INDEX
+    index = json.loads(index_path.read_text())
+    index["files"].pop("1f5", None)
+    index["files"]["000"] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+    index_body = catalogue.compact_bytes(index)
+    index_path.write_bytes(index_body)
     descriptor = json.loads((release_dir / "release.json").read_text())
-    files = descriptor["objects"]["companies"]["shards"]["files"]
-    files.pop("1f5", None)
-    files["000"] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+    descriptor["objects"]["companies"]["shards"] = {
+        "path": catalogue.COMPANY_SHARD_INDEX,
+        "bytes": len(index_body),
+        "sha256": hashlib.sha256(index_body).hexdigest(),
+    }
     (release_dir / "release.json").write_bytes(canonical_bytes(descriptor))
     assert validate.validate(release_dir) == 1
 
@@ -247,13 +299,19 @@ def test_validator_rejects_an_empty_shard(tmp_path):
         "shard": "1ff",
         "companies": {},
     }
-    body = catalogue.company_shard_bytes(document)
+    body = catalogue.compact_bytes(document)
     target = release_dir / "companies" / "s" / "1ff.json"
     target.write_bytes(body)
+    index_path = release_dir / catalogue.COMPANY_SHARD_INDEX
+    index = json.loads(index_path.read_text())
+    index["files"]["1ff"] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+    index_body = catalogue.compact_bytes(index)
+    index_path.write_bytes(index_body)
     descriptor = json.loads((release_dir / "release.json").read_text())
-    descriptor["objects"]["companies"]["shards"]["files"]["1ff"] = {
-        "bytes": len(body),
-        "sha256": hashlib.sha256(body).hexdigest(),
+    descriptor["objects"]["companies"]["shards"] = {
+        "path": catalogue.COMPANY_SHARD_INDEX,
+        "bytes": len(index_body),
+        "sha256": hashlib.sha256(index_body).hexdigest(),
     }
     (release_dir / "release.json").write_bytes(canonical_bytes(descriptor))
     assert validate.validate(release_dir) == 1

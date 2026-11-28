@@ -26,6 +26,7 @@ import { COMPANY_SHARD } from "./fixtures/company-shard";
 import type {
   CompanyShard,
   CompanyShardDocument,
+  CompanyShardIndex,
   FundDocument,
   FundIndexShard,
   ReleaseDescriptor,
@@ -553,14 +554,31 @@ describe("loadCompany", () => {
   });
 
   /**
-   * A release that publishes one packed company shard, hashed from the bytes the host
-   * serves — the shape the pipeline will write at Phase 1, one shard at a time.
+   * A release that publishes a shard index and one packed company shard, both hashed from
+   * the bytes the host serves — the shape the pipeline writes at Phase 1: the pointer
+   * describes `companies/shards.json`, and the per-shard hashes live inside it.
    */
   async function withCompanyShard(
     document: CompanyShardDocument = COMPANY_SHARD,
     fileShard: string = document.shard,
+    indexOverrides: Partial<CompanyShardIndex> = {},
   ) {
-    const bytes = new TextEncoder().encode(JSON.stringify(document));
+    const shardBytes = new TextEncoder().encode(JSON.stringify(document));
+    const index: CompanyShardIndex = {
+      schema_version: 1,
+      kind: "company_shard_index",
+      as_of: RELEASE.as_of,
+      prefix: "companies/s/",
+      count: COMPANY_SHARD_COUNT,
+      files: {
+        [fileShard]: {
+          bytes: shardBytes.byteLength,
+          sha256: await sha256Hex(shardBytes),
+        },
+      },
+      ...indexOverrides,
+    };
+    const indexBytes = new TextEncoder().encode(JSON.stringify(index));
     const release: ReleaseDescriptor = {
       ...RELEASE,
       objects: {
@@ -568,18 +586,20 @@ describe("loadCompany", () => {
         companies: {
           ...RELEASE.objects.companies,
           shards: {
-            prefix: "companies/s/",
-            count: COMPANY_SHARD_COUNT,
-            files: {
-              [fileShard]: { bytes: bytes.byteLength, sha256: await sha256Hex(bytes) },
-            },
+            path: "companies/shards.json",
+            bytes: indexBytes.byteLength,
+            sha256: await sha256Hex(indexBytes),
           },
         },
       },
     };
     return {
       release,
-      host: releaseHost({ [`companies/s/${fileShard}.json`]: document }),
+      index,
+      host: releaseHost({
+        "companies/shards.json": index,
+        [`companies/s/${fileShard}.json`]: document,
+      }),
     };
   }
 
@@ -618,7 +638,8 @@ describe("loadCompany", () => {
   });
 
   it("refuses bytes that do not match the shard's published hash", async () => {
-    const { release } = await withCompanyShard();
+    // The index is genuine; only the shard's bytes are substituted.
+    const { release, index } = await withCompanyShard();
     const tampered: CompanyShardDocument = {
       ...COMPANY_SHARD,
       companies: {
@@ -635,7 +656,10 @@ describe("loadCompany", () => {
       loadCompany(
         release,
         "c_0001792267",
-        releaseHost({ "companies/s/0b8.json": tampered }),
+        releaseHost({
+          "companies/shards.json": index,
+          "companies/s/0b8.json": tampered,
+        }),
       ),
     ).rejects.toMatchObject({ kind: "hash" });
   });
@@ -669,6 +693,56 @@ describe("loadCompany", () => {
       kind: "missing-fund",
       detail: expect.stringContaining("0b8"),
     });
+  });
+
+  it("refuses a shard index whose bytes disagree with the pointer", async () => {
+    const { release, host } = await withCompanyShard();
+    const tampered: ReleaseDescriptor = {
+      ...release,
+      objects: {
+        ...release.objects,
+        companies: {
+          ...release.objects.companies,
+          shards: {
+            ...release.objects.companies.shards!,
+            sha256: "0".repeat(64),
+          },
+        },
+      },
+    };
+    await expect(loadCompany(tampered, "c_0001792267", host)).rejects.toMatchObject({
+      kind: "hash",
+    });
+  });
+
+  it("refuses an index that does not describe this release", async () => {
+    const { release, host } = await withCompanyShard(COMPANY_SHARD, COMPANY_SHARD.shard, {
+      as_of: "2026-01-01.1",
+    });
+    await expect(loadCompany(release, "c_0001792267", host)).rejects.toMatchObject({
+      kind: "schema",
+    });
+  });
+
+  it("refuses an index that describes no shards", async () => {
+    const { release, host } = await withCompanyShard(COMPANY_SHARD, COMPANY_SHARD.shard, {
+      files: {},
+    });
+    await expect(loadCompany(release, "c_0001792267", host)).rejects.toMatchObject({
+      kind: "missing-fund",
+    });
+  });
+
+  it("costs one index fetch for two companies, cached per release", async () => {
+    const { release, host } = await withCompanyShard();
+    const calls: string[] = [];
+    const counting = async (url: string) => {
+      calls.push(url);
+      return host(url);
+    };
+    await loadCompany(release, "c_0001792267", counting);
+    await loadCompany(release, "c_0002122392", counting);
+    expect(calls.filter((url) => url.endsWith("companies/shards.json"))).toHaveLength(1);
   });
 
   it("refuses a company whose shard the descriptor does not publish", async () => {

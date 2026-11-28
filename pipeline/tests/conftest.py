@@ -38,8 +38,9 @@ def company_records(release_dir: Path) -> dict[str, dict]:
             for path in (release_dir / "companies").glob("*.json")
             if path.stem not in {"index", "countries", "sizes"}
         }
+    index = json.loads((release_dir / plan["path"]).read_text())
     records: dict[str, dict] = {}
-    for key in plan["files"]:
+    for key in index["files"]:
         document = json.loads((release_dir / "companies" / "s" / f"{key}.json").read_text())
         records.update(document["companies"])
     return records
@@ -73,13 +74,19 @@ def write_company_record(release_dir: Path, company_id: str, record: dict) -> No
         return
     document = json.loads(path.read_text())
     document["companies"][company_id] = record
-    body = catalogue.company_shard_bytes(document)
+    body = catalogue.compact_bytes(document)
     path.write_bytes(body)
     descriptor_path = release_dir / "release.json"
     descriptor = json.loads(descriptor_path.read_text())
-    descriptor["objects"]["companies"]["shards"]["files"][key] = {
-        "bytes": len(body),
-        "sha256": sha256_hex(body),
+    index_path = release_dir / catalogue.COMPANY_SHARD_INDEX
+    index = json.loads(index_path.read_text())
+    index["files"][key] = {"bytes": len(body), "sha256": sha256_hex(body)}
+    index_body = catalogue.compact_bytes(index)
+    index_path.write_bytes(index_body)
+    descriptor["objects"]["companies"]["shards"] = {
+        "path": catalogue.COMPANY_SHARD_INDEX,
+        "bytes": len(index_body),
+        "sha256": sha256_hex(index_body),
     }
     descriptor_path.write_bytes(canonical_bytes(descriptor))
 

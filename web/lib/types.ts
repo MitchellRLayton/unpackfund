@@ -71,19 +71,18 @@ export interface ReleaseDescriptor {
        */
       countries?: ObjectDescriptor;
       /**
-       * The packed company shards (`companies/s/{shard}.json`). Optional, and
-       * **presence is the switch**: a release that publishes them is read
-       * company-by-company out of its shard, with the shard hash-checked against the
-       * entry here; a release without the key is read from `companies/{id}.json`
-       * exactly as before. No `schema_version` moves for either reader, which is what
-       * lets the app ship before the data does — and what makes a rollback to the old
-       * layout a pointer change, not a deploy (`data-contract-and-release` §8).
+       * The packed-shard index (`companies/shards.json`). Optional, and **presence is
+       * the switch**: a release that publishes it is read company-by-company out of a
+       * shard, with the index and then the shard hash-checked; a release without the
+       * key is read from `companies/{id}.json` exactly as before. The index is a
+       * separate object so the pointer — fetched on every page load and served
+       * `no-cache` — stays about a kilobyte instead of carrying 512 inline hashes
+       * (ADR-0031's 2026-11-28 amendment). No `schema_version` moves for either
+       * reader, which is what lets the app ship before the data does — and what makes
+       * a rollback to the old layout a pointer change, not a deploy
+       * (`data-contract-and-release` §8).
        */
-      shards?: {
-        prefix: string;
-        count: number;
-        files: Record<string, { bytes: number; sha256: string }>;
-      };
+      shards?: ObjectDescriptor;
     };
     /**
      * Share-class tickers, optional because a release built before the alias map
@@ -282,6 +281,22 @@ export interface CompanyShardDocument {
   as_of: string;
   shard: string;
   companies: Record<string, CompanyShardEntry>;
+}
+
+/**
+ * `releases/{as_of}/companies/shards.json` — the index of the packed company shards.
+ *
+ * `files` maps each non-empty shard's three-hex-digit key to the hash of the object at
+ * `prefix + key + ".json"`; the index itself is hash-checked against the pointer before
+ * anything in it is trusted. Only the shard a company needs is fetched.
+ */
+export interface CompanyShardIndex {
+  schema_version: 1;
+  kind: "company_shard_index";
+  as_of: string;
+  prefix: string;
+  count: number;
+  files: Record<string, { bytes: number; sha256: string }>;
 }
 
 /**
