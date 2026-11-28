@@ -520,21 +520,32 @@ def test_the_periods_ahead_and_their_pace_arithmetic():
     assert release.nights_left("2026-11-29") == 29
 
     size = 29_756
+    # The scheduled nightly IS tonight's run, so 29 nights remain after it: 892,680.
     assert (
         release.window_projection(
-            used=0, adding=size, nights_left=30, last_release_size=size
+            used=0, adding=size, nights_left=30, last_release_size=size, scheduled=True
         )
         == 892_680
+    )
+    # A manual run is extra: all 30 scheduled nights are still to come (922,436). The
+    # first version projected 892,680 for both, understating a dispatch's period by a night.
+    assert (
+        release.window_projection(
+            used=0, adding=size, nights_left=30, last_release_size=size, scheduled=False
+        )
+        == 922_436
     )
     pace = release.window_pace_line(
         used=0, adding=size, nights_left=30, last_release_size=size, scheduled=False
     )
     assert "30 night(s) left at 29,756 each" in pace
-    assert "projected end-of-period 892,680" in pace
+    assert "projected end-of-period 922,436" in pace
     assert "held for the nightly" in pace
-    assert "scheduled nightly" in release.window_pace_line(
+    scheduled = release.window_pace_line(
         used=0, adding=size, nights_left=30, last_release_size=size, scheduled=True
     )
+    assert "projected end-of-period 892,680" in scheduled
+    assert "scheduled nightly" in scheduled
 
 
 def test_a_stale_ledger_row_is_not_a_release_size():
@@ -549,6 +560,21 @@ def test_a_stale_ledger_row_is_not_a_release_size():
     assert release.last_release_size(entries, "2026-11-19") == 29_756
     assert release.last_release_size([{"date": "2026-11-02", "objects": 700_000}], "2026-11-19") == 0
     assert release.last_release_size([], "2026-11-19") == 0
+
+
+def test_a_recent_seed_row_is_not_a_release_size():
+    """The seed's `objects` is a day's total; only a release-shaped row may size a reserve.
+
+    The 7-day lookback already keeps today's seed out of reach, but nothing in the filter
+    enforces the row's *shape*, so a seed row dated yesterday would have sized the reserve
+    at a day's operations (949,995 here) instead of one release's.
+    """
+    from pipeline import release
+
+    seed = [{"date": "2026-11-27", "objects": 949_995, "id": "seed"}]
+    assert release.last_release_size(seed, "2026-11-28") == 0
+    night = [{"date": "2026-11-27", "objects": 29_756, "id": "2026-11-27.1"}]
+    assert release.last_release_size(night, "2026-11-28") == 29_756
 
 
 def test_a_dispatch_is_refused_where_the_same_ledger_lets_the_nightly_publish(tmp_path, monkeypatch):
@@ -587,7 +613,7 @@ def test_a_dispatch_is_refused_where_the_same_ledger_lets_the_nightly_publish(tm
 
 
 
-def test_the_usage_ledger_is_read_and_written_around_the_release(tmp_path):
+def test_the_usage_ledger_is_read_and_written_around_the_release(tmp_path, monkeypatch):
     """The guard counts operations performed, not objects still stored.
 
     Retention deletes old releases: the bucket held 4 release prefixes on 2026-11-18 while
@@ -596,6 +622,9 @@ def test_the_usage_ledger_is_read_and_written_around_the_release(tmp_path):
     from pipeline import release
     from tests.conftest import fund_document, write_release
 
+    # The scheduled event, so the refusal is the period line (this test's subject) and not
+    # the reserve, which a seeded row would otherwise make enormous.
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     directory = write_release(tmp_path, [fund_document()], release_id="2026-11-18.9")
     public = _Public(
         {

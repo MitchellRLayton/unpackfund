@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from pipeline import artifact, build as build_mod, paths, validate
+from pipeline import artifact, build as build_mod, paths, release, validate
 
 from .conftest import corrupt_release, fund_document, write_release
 
@@ -295,3 +295,16 @@ def test_budget_accepts_the_largest_fund_and_reports_the_large_ones(tmp_path, ca
     report = validate.Report()
     validate._check_budget(tmp_path, report)
     assert report.failures == 1
+
+def test_read_release_refuses_a_shard_that_disagrees_with_its_descriptor(tmp_path):
+    """The 512 shard hashes are in `release.json`, so the upload path must compare them.
+
+    Without this, a shard whose bytes do not match the descriptor would be uploaded and the
+    pointer written; only the browser and `validate` would notice. The prefix-and-files
+    family is the one descriptor shape the generic walk cannot follow (no `path` per entry).
+    """
+    directory = write_release(tmp_path, [fund_document()])
+    shard = next((directory / "companies" / "s").glob("*.json"))
+    shard.write_bytes(shard.read_bytes() + b" ")
+    with pytest.raises(release.ReleaseError):
+        release.read_release(directory)

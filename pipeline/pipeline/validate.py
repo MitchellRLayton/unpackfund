@@ -1103,6 +1103,9 @@ def _company_records(
             except (OSError, ValueError):
                 report.fail("companies.shard", f"{path.name} is unreadable")
                 continue
+            if not isinstance(document, dict):
+                report.fail("companies.shard", f"{path.name} is not a JSON object")
+                continue
             if document.get("company_id") != path.stem or document.get("as_of") != release_dir.name:
                 report.fail("companies.shard", f"{path.name}: identity or as_of disagrees")
                 continue
@@ -1128,8 +1131,10 @@ def _company_records(
         if not isinstance(entry, dict):
             report.fail("companies.shards.entry", f"{key!r} is not a bytes/sha256 object")
             continue
-        if not re.fullmatch(r"[0-9a-f]{3}", key):
-            report.fail("companies.shards.key", f"{key!r} is not three lowercase hex digits")
+        # 512 shards means keys 000..1ff: `200`-`fff` are unreachable, so a descriptor that
+        # names one has computed the key differently from the writer.
+        if not re.fullmatch(r"[01][0-9a-f]{2}", key):
+            report.fail("companies.shards.key", f"{key!r} is not a shard key in 000..1ff")
             continue
         path = release_dir / catalogue_mod.COMPANY_SHARD_PREFIX / f"{key}.json"
         if not path.is_file():
@@ -1144,6 +1149,9 @@ def _company_records(
         except ValueError:
             report.fail("companies.shards.json", f"shard {key} is not JSON")
             continue
+        if not isinstance(document, dict):
+            report.fail("companies.shards.json", f"shard {key} is not a JSON object")
+            continue
         if (
             document.get("kind") != "company_shard"
             or document.get("schema_version") != catalogue_mod.COMPANY_SHARD_SCHEMA_VERSION
@@ -1156,7 +1164,13 @@ def _company_records(
         if not isinstance(companies, dict):
             report.fail("companies.shards.schema", f"shard {key} has no companies object")
             continue
+        if not companies:
+            report.fail("companies.shards.empty", f"shard {key} is described but holds no companies")
+            continue
         for company_id, record in companies.items():
+            if not isinstance(record, dict):
+                report.fail("companies.shards.schema", f"{company_id}: record is not an object")
+                continue
             if not COMPANY_ID_RE.match(company_id):
                 report.fail("companies.shards.id", f"shard {key} carries {company_id!r}")
                 continue
@@ -1186,22 +1200,35 @@ def _company_records(
             f"described {len(files)} != on disk {len(on_disk)} "
             f"(extra {sorted(on_disk - set(files))[:3]}, missing {sorted(set(files) - on_disk)[:3]})",
         )
-    legacy = [
-        path.name
+    legacy_ids = {
+        path.stem
         for path in (release_dir / "companies").glob("*.json")
         if COMPANY_ID_RE.match(path.stem)
-    ]
-    if legacy:
-        report.warn(
-            "companies.layout",
-            f"dual-write release: {len(legacy):,} per-company file(s) beside {len(files)} shard(s)",
-        )
+    }
+    if legacy_ids:
+        # A dual-write release carries *both complete layouts*: the legacy files are exactly
+        # the records the shards hold. One stray file is not a transitional release, and it
+        # must not buy the file-count exemption a complete dual-write release gets.
+        missing = sorted(set(records) - legacy_ids)[:3]
+        extra = sorted(legacy_ids - set(records))[:3]
+        if missing or extra:
+            report.fail(
+                "companies.layout",
+                f"partial dual-write release: {len(legacy_ids):,} per-company file(s) beside "
+                f"{len(files)} shard(s) ({len(records):,} records; missing {missing}, extra {extra})",
+            )
+        else:
+            report.warn(
+                "companies.layout",
+                f"dual-write release: {len(legacy_ids):,} per-company file(s) beside "
+                f"{len(files)} shard(s)",
+            )
     else:
         report.ok(
             "companies.shards",
             f"{len(files)} shard(s) hold {len(records):,} companies at their computed key",
         )
-    return records, "shards" if not legacy else "both"
+    return records, "shards" if not legacy_ids else "both"
 
 
 def _check_company_countries(
@@ -1881,7 +1908,9 @@ def _check_lei(release_dir: Path, manifest: dict, report: Report) -> None:
         report.ok("company_id", "every c_/l_/f_ id matches its namespace's shape")
 
 
-def _check_budget(release_dir: Path, report: Report) -> None:
+def _check_budget(
+    release_dir: Path, report: Report, *, company_layout: str = ""
+) -> None:
     funds = list((release_dir / "funds").glob("*.json"))
     total = sum(path.stat().st_size for path in release_dir.rglob("*") if path.is_file())
     sizes = [(path.stat().st_size, path) for path in funds]
@@ -1897,16 +1926,12 @@ def _check_budget(release_dir: Path, report: Report) -> None:
         f"{large} over {LARGE_FUND_BYTES:,} B, release {total:,} B",
     )
 
-    # The structural object budget, for the packed company layout only (ADR-0031). A
-    # dual-write release is transitional and exempt: it is the one night that carries both
-    # layouts, and the file-count gate would fail it for doing exactly what the rollout says.
-    descriptor = _read_release_descriptor(release_dir)
-    plan = ((descriptor.get("objects") or {}).get("companies") or {}).get("shards")
-    legacy = any(
-        COMPANY_ID_RE.match(path.stem)
-        for path in (release_dir / "companies").glob("*.json")
-    )
-    if isinstance(plan, dict) and not legacy:
+    # The structural object budget, for the packed company layout only (ADR-0031). A complete
+    # dual-write release is transitional and exempt — it is the one night that carries both
+    # layouts; a partial one already fails in `_company_records`. `company_layout` is the layout
+    # that reader decided, so the gate and the read cannot disagree about which shape this
+    # release has (a stray per-company file used to buy the exemption on its own).
+    if company_layout == "shards":
         files = sum(1 for path in release_dir.rglob("*") if path.is_file())
         if files > MAX_RELEASE_FILES:
             report.fail(
@@ -2401,7 +2426,7 @@ def validate(release_dir: Path) -> int:
     _check_pending(release_dir, manifest, funds, report)
     _check_cusip(release_dir, manifest, report)
     _check_lei(release_dir, manifest, report)
-    _check_budget(release_dir, report)
+    _check_budget(release_dir, report, company_layout=_company_layout)
     print(
         f"\n{len(funds)} funds · {report.failures} failure(s) · "
         f"{report.warnings} warning(s)"

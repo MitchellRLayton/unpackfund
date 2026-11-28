@@ -8,11 +8,13 @@ pointer document must describe the bytes next to it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
 
 from pipeline import catalogue, release, validate
+from pipeline.artifact import canonical_bytes
 from tests.conftest import company_records, fund_document, write_company_record, write_release
 
 
@@ -139,8 +141,6 @@ def test_write_release_objects_is_deterministic(tmp_path):
 
 
 def test_release_descriptor_describes_the_bytes_beside_it(tmp_path):
-    import hashlib as _hashlib
-
     release_dir = write_release(tmp_path, [fund_document()])
     descriptor = json.loads((release_dir / "release.json").read_text())
     assert descriptor["kind"] == "release"
@@ -158,7 +158,7 @@ def test_release_descriptor_describes_the_bytes_beside_it(tmp_path):
         path = release_dir / "companies" / "s" / f"{key}.json"
         body = path.read_bytes()
         assert entry["bytes"] == len(body)
-        assert entry["sha256"] == _hashlib.sha256(body).hexdigest()
+        assert entry["sha256"] == hashlib.sha256(body).hexdigest()
     # The per-company files are not written by the packed layout.
     assert not list((release_dir / "companies").glob("c_*.json"))
 
@@ -188,10 +188,86 @@ def test_validator_rejects_a_stale_company_record(tmp_path):
     assert validate.validate(release_dir) == 1
 
 
-def test_a_dual_write_release_validates_and_warns_about_the_extra_layout(tmp_path):
-    """The rollout's one dual-write night is a valid release, not a failure (ADR-0031)."""
+def test_a_dual_write_release_validates_and_warns_about_the_extra_layout(tmp_path, capsys):
+    """The rollout's one dual-write night is a valid release (a warning), not a failure."""
     release_dir = write_release(tmp_path, [fund_document()], company_layout="both")
-    assert (release_dir / "companies").glob("c_*.json")
+    assert list((release_dir / "companies").glob("c_*.json"))  # both layouts written
+    assert validate.validate(release_dir) == 0
+    assert "dual-write release" in capsys.readouterr().out
+
+
+def test_a_partial_dual_write_release_fails(tmp_path):
+    """One stray per-company file is not a transition release, and buys no exemption."""
+    release_dir = write_release(tmp_path, [fund_document()])
+    (release_dir / "companies" / "c_0000320193.json").write_text("{}")
+    assert validate.validate(release_dir) == 1
+
+
+def test_validator_rejects_a_missing_shard_file(tmp_path):
+    release_dir = write_release(tmp_path, [fund_document()])
+    next((release_dir / "companies" / "s").glob("*.json")).unlink()
+    assert validate.validate(release_dir) == 1
+
+
+def test_validator_rejects_a_shard_whose_bytes_disagree_with_the_descriptor(tmp_path):
+    release_dir = write_release(tmp_path, [fund_document()])
+    path = next((release_dir / "companies" / "s").glob("*.json"))
+    path.write_bytes(path.read_bytes() + b" ")
+    assert validate.validate(release_dir) == 1
+
+
+def test_validator_rejects_a_company_at_the_wrong_shard_key(tmp_path):
+    """The placement rule is the one that matters if the two languages ever drift.
+
+    Move a real shard to `000`, relabel it and its descriptor entry, and repair the hashes:
+    only the placement check can fire, which is what makes the failure attributable.
+    """
+    release_dir = write_release(tmp_path, [fund_document()])
+    source = release_dir / "companies" / "s" / "1f5.json"
+    target = release_dir / "companies" / "s" / "000.json"
+    document = json.loads(source.read_text())
+    document["shard"] = "000"
+    body = catalogue.company_shard_bytes(document)
+    target.write_bytes(body)
+    source.unlink()
+    descriptor = json.loads((release_dir / "release.json").read_text())
+    files = descriptor["objects"]["companies"]["shards"]["files"]
+    files.pop("1f5", None)
+    files["000"] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+    (release_dir / "release.json").write_bytes(canonical_bytes(descriptor))
+    assert validate.validate(release_dir) == 1
+
+
+def test_validator_rejects_an_empty_shard(tmp_path):
+    release_dir = write_release(tmp_path, [fund_document()])
+    document = {
+        "schema_version": 1,
+        "kind": "company_shard",
+        "as_of": release_dir.name,
+        "shard": "1ff",
+        "companies": {},
+    }
+    body = catalogue.company_shard_bytes(document)
+    target = release_dir / "companies" / "s" / "1ff.json"
+    target.write_bytes(body)
+    descriptor = json.loads((release_dir / "release.json").read_text())
+    descriptor["objects"]["companies"]["shards"]["files"]["1ff"] = {
+        "bytes": len(body),
+        "sha256": hashlib.sha256(body).hexdigest(),
+    }
+    (release_dir / "release.json").write_bytes(canonical_bytes(descriptor))
+    assert validate.validate(release_dir) == 1
+
+
+def test_a_shards_only_release_over_the_file_budget_fails(tmp_path, monkeypatch):
+    release_dir = write_release(tmp_path, [fund_document()])
+    monkeypatch.setattr(validate, "MAX_RELEASE_FILES", 3)
+    assert validate.validate(release_dir) == 1
+
+
+def test_a_dual_write_release_is_exempt_from_the_file_budget(tmp_path, monkeypatch):
+    release_dir = write_release(tmp_path, [fund_document()], company_layout="both")
+    monkeypatch.setattr(validate, "MAX_RELEASE_FILES", 3)
     assert validate.validate(release_dir) == 0
 
 
