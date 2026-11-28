@@ -327,21 +327,56 @@ jobs:
           echo "id=$ID" >> "$GITHUB_OUTPUT"
           echo "dir=$RELEASE_DIR" >> "$GITHUB_OUTPUT"
 
-      - name: Validate (schema, sums, hashes — the blocking gate)
+      - name: Validate (schema, sums, hashes, fund floor — the blocking gate)
         working-directory: pipeline
         run: |
-          python -m pipeline.validate --release "../artifacts/releases/${{ steps.release.outputs.id }}"
+          python -m pipeline.validate \
+            --release "../artifacts/releases/${{ steps.release.outputs.id }}" \
+            --min-funds 8000
+
+      - name: Refuse shrunk release against live manifest
+        working-directory: pipeline
+        run: |
+          python -m pipeline.release check-shrink \
+            --release "../artifacts/releases/${{ steps.release.outputs.id }}" \
+            --max-drop-pct 10
+
+      - name: Read the live release id for parent review
+        id: live_parent
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          LIVE=$(curl -fsS --retry 3 "https://data.unpackfund.com/latest/release.json?probe=$(date +%s)" \
+            | python -c 'import json,sys; print(json.load(sys.stdin).get("as_of",""))')
+          echo "release=$LIVE" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        if: steps.live_parent.outputs.release != ''
+        with:
+          path: artifacts/mirror
+          key: release-mirror-${{ steps.live_parent.outputs.release }}
+
+      - name: Mirror live release for comparative review
+        id: mirror_parent
+        if: steps.live_parent.outputs.release != ''
+        continue-on-error: true
+        working-directory: pipeline
+        run: python -m pipeline.mirror --out ../artifacts/mirror/live
 
       - name: Review what changed (deterministic rules, blocks on a blocker)
         working-directory: pipeline
         run: |
           set -euo pipefail
-          PREV=$(ls -d ../artifacts/releases/*/ | tail -2 | head -1 | xargs -r basename || true)
           ARGS=(--release "../artifacts/releases/${{ steps.release.outputs.id }}"
                 --json "../artifacts/review/${{ steps.release.outputs.id }}.json"
                 --fail-on blocker)
-          if [ -n "$PREV" ] && [ "$PREV" != "${{ steps.release.outputs.id }}" ]; then
-            ARGS+=(--parent "../artifacts/releases/$PREV")
+          if [ "${{ steps.mirror_parent.outcome }}" = "success" ] && [ -d ../artifacts/mirror/live/funds ]; then
+            ARGS+=(--parent ../artifacts/mirror/live)
+          else
+            PREV=$(ls -d ../artifacts/releases/*/ | tail -2 | head -1 | xargs -r basename || true)
+            if [ -n "$PREV" ] && [ "$PREV" != "${{ steps.release.outputs.id }}" ]; then
+              ARGS+=(--parent "../artifacts/releases/$PREV")
+            fi
           fi
           python -m pipeline.review "${ARGS[@]}"
 

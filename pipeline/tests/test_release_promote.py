@@ -49,15 +49,16 @@ class FakePublic:
     def fetch(
         self, key: str, *, origin: str | None = None, cache_bust: str | None = None
     ) -> PublicResponse:
-        self.fetched.append(key)
-        # A cache-busting query is not part of the object's name; the edge ignores it too.
-        lookup = key.split("?")[0]
-        if lookup not in self.objects:
+        self.fetched.append(f"{key}?v={cache_bust}" if cache_bust else key)
+        # Mirror r2.PublicReader: query characters in `key` are percent-encoded, never parsed.
+        if "?" in key:
             return PublicResponse(url=key, status=404, headers={}, body=b"")
-        if self.pointer_404_first and lookup.startswith("latest/") and "?" not in key and lookup not in self._served_404:
-            self._served_404.add(lookup)
+        if key not in self.objects:
             return PublicResponse(url=key, status=404, headers={}, body=b"")
-        return PublicResponse(url=key, status=200, headers={}, body=self.objects[lookup])
+        if self.pointer_404_first and key.startswith("latest/") and not cache_bust and key not in self._served_404:
+            self._served_404.add(key)
+            return PublicResponse(url=key, status=404, headers={}, body=b"")
+        return PublicResponse(url=key, status=200, headers={}, body=self.objects[key])
 
 
 class FakeClient:
@@ -196,3 +197,39 @@ def test_promote_refuses_a_descriptor_the_manifest_disowns(published):
         promote_release(
             release_id, client=FakeClient(objects), public=FakePublic(objects), allow_live=True, origin=None
         )
+
+
+def test_promote_orders_multi_digit_suffix_above_single_digit():
+    """`2026-11-28.10` is newer than `2026-11-28.9` despite lexicographic `'1' < '9'`."""
+    new_id = "2026-11-28.10"
+    manifest_bytes = json.dumps({"as_of": new_id, "files": []}).encode()
+    descriptor_bytes = json.dumps(_descriptor(new_id, manifest_bytes)).encode()
+    objects = {
+        f"releases/{new_id}/release.json": descriptor_bytes,
+        f"releases/{new_id}/manifest.json": manifest_bytes,
+        "latest/release.json": json.dumps({"kind": "release", "as_of": "2026-11-28.9"}).encode(),
+    }
+    result = promote_release(
+        new_id, client=FakeClient(objects), public=FakePublic(objects), allow_live=True, origin=None
+    )
+    assert result["action"] == "promote" and result["to"] == "2026-11-28.10"
+
+
+def test_check_live_shrink_refuses_sharp_fund_drop(tmp_path):
+    release_dir = tmp_path / "releases" / "2026-11-28.1"
+    release_dir.mkdir(parents=True)
+    (release_dir / "manifest.json").write_text(json.dumps({"as_of": "2026-11-28.1", "fund_count": 8_500}))
+
+    live_manifest = json.dumps({"as_of": "2026-11-27.1", "fund_count": 9_800}).encode()
+    objects = {
+        "latest/release.json": json.dumps(
+            {"kind": "release", "as_of": "2026-11-27.1", "objects": {"manifest": {"path": "releases/2026-11-27.1/manifest.json"}}}
+        ).encode(),
+        "releases/2026-11-27.1/manifest.json": live_manifest,
+    }
+    with pytest.raises(ReleaseError, match="shrink limit"):
+        release_mod.check_live_shrink(release_dir, public=FakePublic(objects), max_drop_pct=10.0)
+
+    (release_dir / "manifest.json").write_text(json.dumps({"as_of": "2026-11-28.1", "fund_count": 9_200}))
+    built, live = release_mod.check_live_shrink(release_dir, public=FakePublic(objects), max_drop_pct=10.0)
+    assert (built, live) == (9_200, 9_800)

@@ -810,12 +810,28 @@ def _delete_release(client: R2Client, decision: Decision) -> int:
     a stub — the stub keeps objects, so its prefix must stay. Objects go first
     because an empty prefix is a leftover of a tool that made one, and deleting it is
     a no-op when it never existed.
+
+    For a full delete, ``release.json`` is deleted **last**, after every other object
+    in the prefix succeeds: ``check_plan`` refuses a release prefix missing
+    ``release.json``, so deleting it lexicographically before ``tickers.json`` would
+    deadlock all future prunes if the final batch failed mid-run.
     """
     confirmed = 0
-    removals = decision.delete
+    removals = list(decision.delete)
+    last_key: ObjectEntry | None = None
+    if decision.action == DELETE:
+        rest: list[ObjectEntry] = []
+        for entry in removals:
+            if relative_key(decision.release, entry.key) == "release.json":
+                last_key = entry
+            else:
+                rest.append(entry)
+        removals = rest
     for start in range(0, len(removals), DELETE_BATCH):
         chunk = [entry.key for entry in removals[start : start + DELETE_BATCH]]
         confirmed += client.delete_objects(chunk)
+    if last_key is not None:
+        confirmed += client.delete_objects([last_key.key])
     if decision.action == DELETE:
         client.delete_object(f"{RELEASES_PREFIX}{decision.release}/")
     return confirmed

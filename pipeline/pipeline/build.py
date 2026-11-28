@@ -905,6 +905,39 @@ def _identity_namespaces(
     return namespaces
 
 
+_COMPOSED_VECTOR_WARNINGS = frozenset(
+    {"partial_coverage", "unmapped_holding", "cash_or_derivative", "negative_weight"}
+)
+
+
+def _composed_warnings(
+    existing: Iterable[str], composed: fund_lookthrough.Composed
+) -> list[str]:
+    """Recompute vector-derived warnings after look-through flattens a wrapper.
+
+    Pre-flatten warnings describe the parent's filed rows (100% unmapped ``fund`` rows →
+    ``partial_coverage``, no sleeve shorts → no ``negative_weight``). Once the wrapper
+    publishes ``composed.holdings`` and ``composed.coverage_pct``, keeping those stale
+    flags makes a 99%-covered FoF carry ``partial_coverage`` and hides sleeve shorts.
+    """
+    warnings = set(existing) - _COMPOSED_VECTOR_WARNINGS
+    warnings.add("fund_of_funds")
+    if composed.coverage_pct < 70:
+        warnings.add("partial_coverage")
+    if any(row["weight_bp"] > 0 and row["company_id"] is None for row in composed.holdings):
+        warnings.add("unmapped_holding")
+    if any(
+        row["asset_cat"] in (classify.CASH, classify.DERIVATIVE)
+        for row in composed.holdings
+    ):
+        warnings.add("cash_or_derivative")
+    if any(row["weight_bp"] < 0 for row in composed.holdings):
+        warnings.add("negative_weight")
+    if composed.unresolved_fund_bp >= MIN_UNRESOLVED_BP:
+        warnings.add("fund_of_funds_unresolved")
+    return sorted(warnings)
+
+
 def _flatten_fund_of_funds(
     builds: list["FundBuild"], aliases: dict[str, str]
 ) -> dict:
@@ -966,10 +999,6 @@ def _flatten_fund_of_funds(
                 stats["edges_by_symbol"] += 1
         stats["filed_bytes"] += len(build.payload)
 
-        warnings = set(build.document["warnings"])
-        if composed.unresolved_fund_bp >= MIN_UNRESOLVED_BP:
-            warnings.add("fund_of_funds_unresolved")
-
         skip = composer.skip_reason(composed)
         if skip is None:
             stats["flattened"] += 1
@@ -980,11 +1009,14 @@ def _flatten_fund_of_funds(
                 metrics=composed.metrics,
                 components=composed.components,
                 lookthrough=composed.as_lookthrough(),
-                warnings=sorted(warnings),
+                warnings=_composed_warnings(build.document["warnings"], composed),
             )
         else:
             stats["components_only"] += 1
             stats["skipped_" + skip] = stats.get("skipped_" + skip, 0) + 1
+            warnings = set(build.document["warnings"])
+            if composed.unresolved_fund_bp >= MIN_UNRESOLVED_BP:
+                warnings.add("fund_of_funds_unresolved")
             document = artifact.attach_fund_of_funds(
                 build.document,
                 holdings=build.document["holdings"],

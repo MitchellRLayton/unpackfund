@@ -419,3 +419,127 @@ def test_a_row_below_the_materiality_floor_is_not_a_tripwire_hit():
     report, fails, warns = _tripwire_report()
     _check_fund_of_funds_release([parent, child], report)
     assert (fails, warns) == ([], [])
+
+
+def test_composed_warnings_recomputed_after_flattening():
+    """Flattened wrappers drop stale pre-flatten `partial_coverage` and pick up sleeve shorts."""
+    from pipeline import build as build_mod, classify, fund_lookthrough as fol, weights
+
+    def make_build(
+        ticker: str,
+        holdings: list[weights.FundHolding],
+        series_lei: str | None,
+        warnings: list[str],
+    ) -> build_mod.FundBuild:
+        vector = weights.WeightVector(holdings=holdings, warnings=warnings, total_bp=10_000)
+        doc = artifact.build_fund_artifact(
+            ticker=ticker,
+            fund_id=f"S_{ticker}",
+            name=f"{ticker} Fund",
+            issuer="Test Trust",
+            as_of="2026-09-30",
+            filed_at="2026-11-20",
+            source_url="https://www.sec.gov/Archives/edgar/data/1/000000000126000001/primary_doc.xml",
+            coverage_pct=vector.coverage_pct,
+            etf=True,
+            holdings=[
+                artifact.holding_row(
+                    company_id=row.company_id,
+                    name=row.name,
+                    ticker=row.ticker,
+                    asset_cat=row.asset_cat,
+                    weight_bp=row.weight_bp,
+                )
+                for row in holdings
+            ],
+            metrics=weights.metrics(holdings),
+            warnings=warnings,
+        )
+        return build_mod.FundBuild(
+            ticker=ticker,
+            cik=1,
+            series_lei=series_lei,
+            ref_symbols=(ticker,),
+            document=doc,
+            payload=artifact.canonical_bytes(doc),
+            vector=vector,
+            stats={"coverage_pct": vector.coverage_pct},
+        )
+
+    long_child = make_build(
+        "LONGETF",
+        [
+            weights.FundHolding(
+                company_id="c_0000320193",
+                name="Apple Inc.",
+                ticker="AAPL",
+                asset_cat=classify.EQUITY,
+                weight_bp=10_000,
+                is_company_exposure=True,
+            )
+        ],
+        "LEI-LONG",
+        [],
+    )
+    short_child = make_build(
+        "SHORTETF",
+        [
+            weights.FundHolding(
+                company_id="c_0000320193",
+                name="Apple Inc.",
+                ticker="AAPL",
+                asset_cat=classify.EQUITY,
+                weight_bp=10_400,
+                is_company_exposure=True,
+            ),
+            weights.FundHolding(
+                company_id="c_0000789019",
+                name="Microsoft Corp.",
+                ticker="MSFT",
+                asset_cat=classify.EQUITY,
+                weight_bp=-400,
+                is_company_exposure=True,
+            ),
+        ],
+        "LEI-SHORT",
+        ["negative_weight"],
+    )
+    pure_fof = make_build(
+        "PUREFOF",
+        [
+            weights.FundHolding(
+                company_id=None,
+                name="Long ETF",
+                ticker=None,
+                asset_cat=classify.FUND,
+                weight_bp=10_000,
+                is_company_exposure=True,
+                lei="LEI-LONG",
+            )
+        ],
+        "LEI-PURE",
+        ["fund_of_funds", "partial_coverage", "unmapped_holding", "stale_filing"],
+    )
+    short_fof = make_build(
+        "SHORTFOF",
+        [
+            weights.FundHolding(
+                company_id=None,
+                name="Short ETF",
+                ticker=None,
+                asset_cat=classify.FUND,
+                weight_bp=10_000,
+                is_company_exposure=True,
+                lei="LEI-SHORT",
+            )
+        ],
+        "LEI-SHORTFOF",
+        ["fund_of_funds", "partial_coverage", "unmapped_holding"],
+    )
+
+    build_mod._flatten_fund_of_funds([long_child, short_child, pure_fof, short_fof], {})
+    assert pure_fof.document["coverage_pct"] == 100.0
+    assert pure_fof.document["warnings"] == ["fund_of_funds", "stale_filing"]
+    assert "partial_coverage" not in pure_fof.document["warnings"]
+    assert "negative_weight" in short_fof.document["warnings"]
+    assert "partial_coverage" not in short_fof.document["warnings"]

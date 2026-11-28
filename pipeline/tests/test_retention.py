@@ -947,3 +947,12 @@ def test_cli_apply_refuses_a_bucket_that_is_still_over_budget(capsys, monkeypatc
     captured = capsys.readouterr()
     assert "REFUSED" in captured.err
     assert "still over the storage budget" in captured.err
+
+
+def test_delete_release_removes_release_json_last():
+    """If a batch fails mid-prune, `release.json` must remain until everything else is gone."""
+    fake = bucket(["2026-10-01", "2026-10-29"], live="2026-10-29")
+    plan = retention.build_plan(fake, force=True, today=TODAY)
+    retention.apply_plan(plan, fake, yes=True)
+    assert fake.batches[-1] == ["releases/2026-10-01/release.json"]
+    assert all("releases/2026-10-01/release.json" not in batch for batch in fake.batches[:-1])

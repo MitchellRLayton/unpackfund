@@ -175,24 +175,9 @@ jobs:
           echo "site artifact from refresh run $RUN_ID"
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
 
-      - name: Move the data pointer (production)
-        if: steps.resolve.outputs.already_live != 'true'
-        working-directory: pipeline
-        env:
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          set -euo pipefail
-          ARGS=(--release "${{ steps.resolve.outputs.staged }}" --allow-live)
-          if [ "${{ inputs.allow_downgrade }}" = "true" ]; then ARGS+=(--allow-downgrade); fi
-          # Proves the staged release is internally consistent from the public host and
-          # then writes the one mutable object. It re-uploads nothing.
-          python -m pipeline.release promote "${ARGS[@]}"
-
-      # The app is rebuilt, not downloaded. `pnpm build` is the same command
-      # `deploy-site.yml` runs, from this run's checkout of `main`; nothing here can
-      # make it older than the last merge.
+      # Verify the app bundle, day-1 site artifact, page floor, and release-id match
+      # *before* moving the live data pointer: a corrupt/shrunk/wrong-release artifact
+      # must abort before `latest/release.json` changes, never after.
       - name: Install the site
         if: ${{ !inputs.skip_deploy && steps.resolve.outputs.already_live != 'true' }}
         run: pnpm install --frozen-lockfile
@@ -220,6 +205,18 @@ jobs:
             echo "::error::the app build produced no index.html; nothing to deploy"
             exit 1
           fi
+          # Prove day 1's site artifact was actually built for `$STAGED` before moving
+          # `latest/release.json` (guards against a newer/older run's artifact mismatch).
+          SAMPLE_PAGE=$(find artifacts/site/f -name index.html | head -n 1 || true)
+          if [ -z "$SAMPLE_PAGE" ]; then
+            echo "::error::the site artifact contains no fund pages under artifacts/site/f"
+            exit 1
+          fi
+          SITE_RELEASE=$(python -c 'import re,sys,pathlib; m=re.search(r"app-sidebar__release-id\">([^<]+)<", pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")); print(m.group(1).strip() if m else "")' "$SAMPLE_PAGE")
+          if [ "$SITE_RELEASE" != "${{ steps.resolve.outputs.staged }}" ]; then
+            echo "::error::site artifact release is '${SITE_RELEASE:-unknown}', expected '${{ steps.resolve.outputs.staged }}'"
+            exit 1
+          fi
           # The artifact is a *whole site* compiled by day 1. Only the files day 1
           # generated are taken from it — its fund pages and their stylesheet.
           # Everything else in it is a code bundle of unknown age (see the header) and is
@@ -243,12 +240,27 @@ jobs:
             fi
           done
           PAGES=$(find web/out/f -name index.html | wc -l | tr -d ' ')
-          echo "fund pages from day 1: $PAGES"
+          echo "fund pages from day 1 ($SITE_RELEASE): $PAGES"
           echo "files to deploy: $(find web/out -type f | wc -l)"
           # The same floor `deploy-site.yml` enforces: a generator change that writes
           # nothing must fail the promotion, not publish an app without its pages.
           test "$PAGES" -ge 8000
           test "$(find web/out -type f | wc -l)" -le 20000
+
+      - name: Move the data pointer (production)
+        if: steps.resolve.outputs.already_live != 'true'
+        working-directory: pipeline
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          ARGS=(--release "${{ steps.resolve.outputs.staged }}" --allow-live)
+          if [ "${{ inputs.allow_downgrade }}" = "true" ]; then ARGS+=(--allow-downgrade); fi
+          # Proves the staged release is internally consistent from the public host and
+          # then writes the one mutable object. It re-uploads nothing.
+          python -m pipeline.release promote "${ARGS[@]}"
 
       - name: Deploy this commit's app with day 1's pages
         if: ${{ !inputs.skip_deploy && steps.resolve.outputs.already_live != 'true' }}

@@ -348,3 +348,43 @@ def test_valid_lei_accepts_a_lowercase_identifier():
     """Filings do carry lower-case LEIs; normalising is cheaper than refusing."""
     assert gleif.valid_lei(PERSEUS_LEI.lower())
     assert gleif.issuer_id(PERSEUS_LEI.lower()) == gleif.issuer_id(PERSEUS_LEI)
+
+
+def test_write_and_load_round_trips_entity_category(tmp_path):
+    """Persisting the index keeps `category` so `FUND` entities stay refused after reload."""
+    written = _issuers()
+    written.write(tmp_path)
+    reloaded = gleif.IssuerIndex.load(tmp_path)
+    assert reloaded.entities[FUND_LEI].category == "FUND"
+    assert reloaded.entities[PERSEUS_LEI].category == "GENERAL"
+    assert reloaded.resolve(FUND_LEI, None) is None
+    assert reloaded.refusals["fund_entity"] == 1
+
+
+def test_iter_xml_records_parses_status_when_category_or_jurisdiction_absent():
+    """Missing optional XML elements must not block parsing `EntityStatus`."""
+    import io
+
+    xml = io.StringIO(
+        "\n".join(
+            [
+                '<lei:LEIRecord xmlns:lei="http://www.gleif.org/data/schema/leidata/2016">',
+                "  <lei:LEI>213800CHWARFAAN7UB85</lei:LEI>",
+                "  <lei:Entity>",
+                "    <lei:LegalName>Perseus Mining Limited</lei:LegalName>",
+                "    <lei:EntityStatus>ACTIVE</lei:EntityStatus>",
+                "  </lei:Entity>",
+                "</lei:LEIRecord>",
+            ]
+        )
+    )
+    records = list(gleif._iter_xml_records(xml))
+    assert records == [
+        {
+            "lei": "213800CHWARFAAN7UB85",
+            "name": "Perseus Mining Limited",
+            "jurisdiction": "",
+            "category": "",
+            "status": "ACTIVE",
+        }
+    ]

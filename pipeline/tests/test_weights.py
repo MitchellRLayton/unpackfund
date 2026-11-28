@@ -520,3 +520,33 @@ def test_a_us_row_keeps_a_name_match_that_dropped_group():
     holdings = [_holding("NN Group Inc", 100.0, ticker="NNBR", inv_country="US")]
     vector = weights.build_vector(holdings, _us_index(), 100.0, lag_days=10)
     assert vector.holdings[0].company_id == company_id(918541)
+
+
+def test_non_company_categories_never_resolve_or_merge_as_operating_companies():
+    """Derivatives, cash sweeps, fund edges, and `other` rows keep `company_id=None`.
+
+    Regression for live 2026-11-16.1 DECM/QVOY/NCIRX where FLEX options resolved to
+    operating companies (CBOE) and MMFs/held funds resolved to asset managers, inflating
+    coverage and corrupting look-through edges.
+    """
+    cboe_index = companies.CompanyIndex.from_document(
+        {"0": {"cik_str": 1374310, "ticker": "CBOE", "title": "CBOE GLOBAL MARKETS, INC."}}
+    )
+    evidence = companies.IdentityEvidence()
+    holdings = [
+        _holding("CBOE GLOBAL MARKETS, INC.", 2_000.0, ticker="CBOE", asset_cat="EC", issuer_cat="CORP"),
+        _holding("CBOE GLOBAL MARKETS, INC.", 5_000.0, ticker="CBOE", asset_cat="DE", is_derivative=True, lei="549300CBOELEI0000001"),
+        _holding("CBOE CASH MANAGEMENT", 1_000.0, ticker="CBOE", asset_cat="STIV", issuer_cat="RF"),
+        _holding("CBOE TOTAL ETF", 1_000.0, ticker="CBOE", asset_cat="EC", issuer_cat="RF"),
+        _holding("CBOE GLOBAL MARKETS, INC.", 1_000.0, ticker="CBOE", asset_cat="RE", issuer_cat="CORP"),
+    ]
+    vector = weights.build_vector(
+        holdings, cboe_index, 10_000.0, lag_days=10, evidence=evidence
+    )
+    by_cat = {row.asset_cat: row for row in vector.holdings}
+    assert by_cat["equity"].company_id == company_id(1374310)
+    assert by_cat["equity"].weight_bp == 2_000
+    for non_company in ("derivative", "cash", "fund", "other"):
+        assert by_cat[non_company].company_id is None
+    assert vector.coverage_pct == pytest.approx(20.0)
+    assert len(vector.holdings) == 5
