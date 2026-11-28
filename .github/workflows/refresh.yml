@@ -12,7 +12,9 @@
 # `promote.yml` does those, one day later, only if the checks recorded here pass.
 #
 # Cost: public-repo standard runners are free; R2 Class A operations are the only
-# metered resource (one staged publish = 14,239 puts of the free 1,000,000/month).
+# metered resource. The ceilings, and the gate that refuses an upload over them, live in
+# one place — `pipeline/pipeline/cost_ceilings.py` (ADR-0028). Do not restate a number
+# here: a stale copy in a comment is a second definition nobody updates.
 
 name: refresh
 
@@ -27,7 +29,7 @@ on:
         type: boolean
         default: false
       shadow:
-        description: "comparison build for the coverage uplift: use the OpenFIGI rung (R7) and the direct-ISIN join (R3x), stage to staging-shadow/latest only so promote.yml can never pick it up, and skip the site and the preview. Implies force. docs/platform/coverage-uplift.md section 5.1"
+        description: "comparison build for the coverage uplift: use the OpenFIGI rung (R7) and the direct-ISIN join (R3x); build and validate, publish only the summary (no R2 release), and skip the site and the preview. Implies force. docs/platform/coverage-uplift.md section 5.1"
         type: boolean
         default: false
   schedule:
@@ -350,7 +352,13 @@ jobs:
             --release "../artifacts/releases/${{ steps.release.outputs.id }}" \
             --out ../artifacts --upload
 
+      # A shadow run is a comparison, not a release: it builds and validates, and then
+      # publishes only its summary (the step summary below, and the `gate-reports`
+      # artifact). It used to stage a full release under `staging-shadow/latest`, which
+      # cost about 30,000 Class A operations a night for bytes nothing promoted (ADR-0028
+      # amendment, 2026-11-28). The nightly is the only run that writes a release.
       - name: Stage the release (never live)
+        if: ${{ !inputs.shadow }}
         working-directory: pipeline
         env:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
@@ -359,16 +367,24 @@ jobs:
         run: |
           # No --allow-live: `release upload` refuses to touch latest/ without it, and
           # this workflow does not pass it. Promotion is promote.yml's job, tomorrow.
-          #
-          # A shadow run writes its own pointer. promote.yml promotes whatever staging/latest
-          # names, so a comparison build must never move that pointer.
-          POINTER=()
-          if [ "${{ inputs.shadow }}" = "true" ]; then
-            POINTER+=(--pointer-prefix staging-shadow/latest)
-          fi
           python -m pipeline.release upload \
-            --release "../artifacts/releases/${{ steps.release.outputs.id }}" \
-            ${POINTER[@]+"${POINTER[@]}"}
+            --release "../artifacts/releases/${{ steps.release.outputs.id }}"
+
+      - name: Summarise the shadow comparison (no release upload)
+        if: ${{ inputs.shadow }}
+        run: |
+          {
+            echo "### Shadow comparison ${{ steps.release.outputs.id }}"
+            echo
+            echo "No R2 release was written: a comparison build uploads only its summary."
+            echo "The build summary and the deterministic review are in the \`gate-reports\` artifact."
+            echo
+            if [ -f "artifacts/releases/${{ steps.release.outputs.id }}/build-summary.json" ]; then
+              echo '```json'
+              head -c 3000 "artifacts/releases/${{ steps.release.outputs.id }}/build-summary.json" || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: pnpm/action-setup@v4
         if: ${{ !inputs.shadow }}

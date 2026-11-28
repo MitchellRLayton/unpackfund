@@ -266,6 +266,19 @@ def test_stub_keeps_exactly_the_small_objects():
     assert stub.remove_bytes > stub.kept_bytes  # the bytes are the point
 
 
+def test_a_packed_company_shard_is_dropped_by_a_stub():
+    """The stub drops `companies/**`, and the packed layout lives under that prefix (ADR-0031).
+
+    Retention is object-count agnostic: the same rule that dropped 19,800 per-company
+    files drops 512 packed shards, so the only thing this change alters is the size of
+    the bucket a stub leaves behind.
+    """
+    assert retention.is_stub_kept("companies/s/1f5.json") is False
+    assert retention.is_stub_kept("companies/index.json") is False
+    assert retention.is_stub_kept("companies/countries.json") is False
+    assert retention.is_stub_kept("index/A.json") is True
+
+
 def test_stub_keeps_the_archive_record_it_already_wrote():
     decisions = retention.plan_releases(
         listing("2026-09-15", "2026-10-29", archived=True), "2026-10-29", None, today=TODAY

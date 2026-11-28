@@ -14,6 +14,11 @@ R2 Standard storage is $0.015/GB-month with 10 GB free, and the release is still
 growing (13,482 → 13,764 → 14,239 objects in three days). Thirty daily copies is
 9.9 GB: the entire free tier, with no margin, before the next release goes over it.
 
+Since 2026-11-28 a release packs its company records into 512 objects under
+`companies/s/` (ADR-0031), so the `companies/` row above is ~512 objects rather than
+one per company. The stub rule is unchanged and needs no change: it drops the whole
+`companies/` prefix, and the packed shards live under it.
+
 Three rules, applied to every listing:
 
 * **Keep in full** the live release (`latest/release.json`) and the staged candidate

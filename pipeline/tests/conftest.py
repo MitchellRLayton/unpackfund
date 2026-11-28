@@ -23,6 +23,67 @@ write_release = fixtures.write_release
 fund_document = fixtures.sample_document
 
 
+def company_records(release_dir: Path) -> dict[str, dict]:
+    """Every company record the release publishes, in whichever layout it uses.
+
+    The fixture release takes the production layout — 512 packed shards (ADR-0031) — and
+    the per-company branch keeps the helper usable for a release built with
+    ``--company-shards files``.
+    """
+    descriptor = json.loads((release_dir / "release.json").read_text())
+    plan = ((descriptor.get("objects") or {}).get("companies") or {}).get("shards")
+    if not plan:
+        return {
+            path.stem: json.loads(path.read_text())
+            for path in (release_dir / "companies").glob("*.json")
+            if path.stem not in {"index", "countries", "sizes"}
+        }
+    records: dict[str, dict] = {}
+    for key in plan["files"]:
+        document = json.loads((release_dir / "companies" / "s" / f"{key}.json").read_text())
+        records.update(document["companies"])
+    return records
+
+
+def company_record_path(release_dir: Path, company_id: str) -> tuple[Path, str | None]:
+    """Where one company's record lives, and its packed shard key when it is packed."""
+    from pipeline import catalogue
+
+    descriptor = json.loads((release_dir / "release.json").read_text())
+    plan = ((descriptor.get("objects") or {}).get("companies") or {}).get("shards")
+    if not plan:
+        return release_dir / "companies" / f"{company_id}.json", None
+    key = catalogue.company_shard_for(company_id)
+    return release_dir / "companies" / "s" / f"{key}.json", key
+
+
+def write_company_record(release_dir: Path, company_id: str, record: dict) -> None:
+    """Replace one company's record, repairing the shard bytes and descriptor hashes.
+
+    A tamper test has to isolate the check it means to test: the release's own hash
+    checks would otherwise fire first and the test would pass for the wrong reason.
+    """
+    from pipeline import catalogue
+    from pipeline.artifact import canonical_bytes
+    from pipeline.release import sha256_hex
+
+    path, key = company_record_path(release_dir, company_id)
+    if key is None:
+        path.write_bytes(canonical_bytes(record))
+        return
+    document = json.loads(path.read_text())
+    document["companies"][company_id] = record
+    body = catalogue.company_shard_bytes(document)
+    path.write_bytes(body)
+    descriptor_path = release_dir / "release.json"
+    descriptor = json.loads(descriptor_path.read_text())
+    descriptor["objects"]["companies"]["shards"]["files"][key] = {
+        "bytes": len(body),
+        "sha256": sha256_hex(body),
+    }
+    descriptor_path.write_bytes(canonical_bytes(descriptor))
+
+
 @pytest.fixture
 def filing() -> NportFiling:
     return fixtures.sample_filing()

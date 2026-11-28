@@ -27,7 +27,14 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from . import paths
-from .cost_ceilings import CostCeilingError, guard_day, guard_release, guard_window
+from .cost_ceilings import (
+    CostCeilingError,
+    guard_day,
+    guard_release,
+    guard_window,
+    upload_is_scheduled,
+    window_ceiling,
+)
 from .r2 import IMMUTABLE, NO_CACHE, Credentials, PublicReader, R2Client, R2Error
 from .sigv4 import EMPTY_PAYLOAD_SHA256  # noqa: F401  (re-exported for tests that stub signing)
 
@@ -88,6 +95,15 @@ class UploadReport:
     day_objects: int | None = None
     #: Class A operations this billing period including this release, from the ledger.
     window_objects: int | None = None
+    #: Scheduled nights still to run in the period, counting tonight's.
+    window_nights_left: int | None = None
+    #: The period total at its end if every remaining night matches the ledger's last size.
+    window_projected: int | None = None
+    #: Class A operations held under the line for the remaining scheduled nights; 0 on the
+    #: scheduled nightly itself, which is the run the reserve protects.
+    window_reserve: int | None = None
+    #: True when `GITHUB_EVENT_NAME` said this upload was the scheduled nightly.
+    scheduled: bool | None = None
     started_at: str = ""
     finished_at: str = ""
 
@@ -493,6 +509,119 @@ def write_usage(client, entries: list[dict], today: str) -> None:
     client.put(USAGE_KEY, body, cache_control=NO_CACHE)
 
 
+#: How recently the ledger must have recorded a release for its object count to stand in for a
+#: nightly's. A stale row is not a size: the ledger was seeded on 2026-11-18 with 22 per-day
+#: aggregates (1,063,061 operations in total), and a day aggregate is not one release.
+RESERVE_LOOKBACK_DAYS = 7
+
+
+def period_end(today: str) -> str:
+    """The last day of the billing period containing `today` (an ISO date).
+
+    A period runs from the 28th of one month to the day before the 28th of the next, so this
+    is a date calculation rather than `start + 30 days`: 2026-11-28..2026-12-27 is 30 nights,
+    2026-12-28..2027-01-27 is 31, and February is neither.
+    """
+    start = date.fromisoformat(period_start(today))
+    year, month = (start.year + 1, 1) if start.month == 12 else (start.year, start.month + 1)
+    return (date(year, month, PERIOD_START_DAY) - timedelta(days=1)).isoformat()
+
+
+def nights_left(today: str) -> int:
+    """Scheduled nights still to run in this period, counting tonight's.
+
+    On the first night of a 30-night period this is 30 (tonight plus 29); on the last it is 1.
+    This is the multiplier the nightly reserve uses: it is how many writes still have to fit.
+    """
+    return (date.fromisoformat(period_end(today)) - date.fromisoformat(today)).days + 1
+
+
+def last_release_size(entries: list[dict], today: str) -> int:
+    """The object count of the most recent release the ledger recorded, or 0.
+
+    0 means "no usable measurement" and the caller falls back to the release in hand: a row
+    older than `RESERVE_LOOKBACK_DAYS` is not tonight's size, and the seed rows are daily
+    totals rather than single releases.
+    """
+    cutoff = (date.fromisoformat(today) - timedelta(days=RESERVE_LOOKBACK_DAYS)).isoformat()
+    measured = [
+        entry
+        for entry in entries
+        if cutoff <= str(entry.get("date") or "") <= today and int(entry.get("objects") or 0) > 0
+    ]
+    if not measured:
+        return 0
+    latest = max(
+        measured,
+        key=lambda entry: (str(entry.get("date") or ""), str(entry.get("id") or "")),
+    )
+    return int(latest["objects"])
+
+
+def window_projection(
+    *, used: int, adding: int, nights_left: int, last_release_size: int
+) -> int:
+    """The period's total at its end if every remaining night writes `last_release_size`.
+
+    `adding` is this run's release, so the nights still to come after it are
+    ``max(nights_left - 1, 0)`` — counting it in both places would double the current night.
+    """
+    nights_after = max(nights_left - 1, 0)
+    return used + adding + nights_after * last_release_size
+
+
+def window_pace_line(
+    *,
+    used: int,
+    adding: int,
+    nights_left: int,
+    last_release_size: int,
+    scheduled: bool,
+) -> str:
+    """One readable line: spent, line, nights left, projected end-of-period total.
+
+    Printed on every real upload and appended to the step summary (`write_step_summary`).
+    The budget's failure mode is a refusal in a log nobody opens, so the pace is the warning
+    that arrives while there is still room to act, and the refusal that follows names the
+    same figures.
+    """
+    line = window_ceiling(used)
+    after = used + adding
+    projected = window_projection(
+        used=used,
+        adding=adding,
+        nights_left=nights_left,
+        last_release_size=last_release_size,
+    )
+    reserve = 0 if scheduled else nights_left * last_release_size
+    parts = [
+        f"pace: {after:,} / {line:,} Class A ops this billing period ({after / line:.1%})",
+        f"{nights_left} night(s) left at {last_release_size:,} each",
+        f"projected end-of-period {projected:,} ({projected / line:.1%})",
+        "scheduled nightly" if scheduled else f"manual run: {reserve:,} held for the nightly",
+    ]
+    return " · ".join(parts)
+
+
+def write_step_summary(text: str) -> bool:
+    """Append one line to the run's step summary; never a reason for a publish to fail.
+
+    `GITHUB_STEP_SUMMARY` exists only inside Actions, so locally this is a no-op. The line is
+    the durable, operator-facing half of the pace report; a missing or unwritable file costs
+    the line, not the release.
+    """
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return False
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"- {text}\n")
+    except OSError:
+        return False
+    return True
+
+
+
 def upload_release(
     release: Path,
     *,
@@ -594,8 +723,38 @@ def upload_release(
         # Objects, the pointer, and the ledger's own write, plus the day listing this run pays
         # for (~23 `ListObjects` pages at 22,357 objects) — the estimate errs high on purpose.
         this_release = len(objects) + 1 + 1 + (len(objects) // 1000 + 1)
-        guard_window(used=used, adding=this_release, release_id=str(manifest["as_of"]))
+        # The nightly reserve (ADR-0028 amendment, 2026-11-28): the period's line is shared,
+        # and the scheduled nightly is the run that must not be starved. Everything else has
+        # to leave the remaining nights' share untouched. A size the ledger has not measured in
+        # the last week falls back to this release, which is the conservative direction.
+        last_size = last_release_size(entries, today) or this_release
+        nights = nights_left(today)
+        scheduled = upload_is_scheduled()
+        reserve = 0 if scheduled else nights * last_size
+        pace = window_pace_line(
+            used=used,
+            adding=this_release,
+            nights_left=nights,
+            last_release_size=last_size,
+            scheduled=scheduled,
+        )
+        print(f"  {pace}")
+        write_step_summary(pace)
+        guard_window(
+            used=used,
+            adding=this_release,
+            release_id=str(manifest["as_of"]),
+            reserve=reserve,
+            nights_left=nights,
+            last_release_size=last_size,
+        )
         report.window_objects = used + this_release
+        report.window_nights_left = nights
+        report.window_projected = window_projection(
+            used=used, adding=this_release, nights_left=nights, last_release_size=last_size
+        )
+        report.window_reserve = reserve
+        report.scheduled = scheduled
 
         # Recorded **before** the objects are written. A write that fails part-way has still
         # spent its operations, and an entry added only on success would lose them — the one

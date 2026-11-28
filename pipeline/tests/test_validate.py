@@ -23,7 +23,7 @@ import pytest
 
 from pipeline import validate
 
-from .conftest import corrupt_release, fund_document, write_release
+from .conftest import company_records, corrupt_release, fund_document, write_release
 
 
 def with_net_assets(document: dict, net_assets) -> dict:
@@ -371,7 +371,7 @@ def test_the_band_counts_must_add_up_to_the_caps(tmp_path, document, capsys):
 
 
 def test_a_browser_object_beside_the_shards_is_not_a_company(tmp_path, document):
-    """``companies/`` holds shards *and* objects, and only shards are companies.
+    """``companies/`` holds company records *and* browser objects, and only records are companies.
 
     The count gate compares the countries object's ``counts.companies`` with the shard
     files on disk. Counting ``sizes.json`` — a browser object, not a company — made the
@@ -379,12 +379,8 @@ def test_a_browser_object_beside_the_shards_is_not_a_company(tmp_path, document)
     filter and this test holds it.
     """
     probe = write_release(tmp_path / "probe", [document])
-    company_ids = sorted(
-        path.stem
-        for path in (probe / "companies").glob("*.json")
-        if path.stem not in {"index", "countries"}
-    )
-    assert company_ids, "the fixture release publishes at least one company shard"
+    company_ids = sorted(company_records(probe))
+    assert company_ids, "the fixture release publishes at least one company record"
     release_dir = write_release(
         tmp_path / "release",
         [document],

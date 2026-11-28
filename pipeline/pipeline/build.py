@@ -1156,6 +1156,7 @@ def build_release(
     isin_direct_join: bool = False,
     pending_funds: bool = False,
     fee_walk: bool = True,
+    company_layout: str = "shards",
 ) -> Path:
     started = time.monotonic()
     index = CompanyIndex.load()
@@ -1565,6 +1566,10 @@ def build_release(
         countries_fallback=fallback_stats,
         countries_contested=contested_countries,
         countries_overrides=override_stats,
+        # How the release publishes its ~19,800 company records. `shards` packs them into
+        # 512 files (ADR-0031) — the nightly's layout; `both` is the one-release dual-write
+        # the rollout allows, and `files` is the pre-2026-11-28 layout.
+        company_layout=company_layout,
     )
     # The size table is a browser object by presence, like the country map: it is
     # written beside the catalogue, uploaded with the release (every file in the
@@ -1852,6 +1857,15 @@ def main(argv: list[str] | None = None) -> int:
         "which is the behaviour that lost DRAM and HALO",
     )
     parser.add_argument(
+        "--company-shards",
+        choices=("shards", "both", "files"),
+        default="shards",
+        help="how to publish the ~19,800 company records: 'shards' packs them into 512 "
+        "files, which is what keeps a nightly release near 10,400 objects (ADR-0031); "
+        "'both' writes the packed shards and the legacy per-company files for one "
+        "dual-read release; 'files' is the pre-2026-11-28 layout",
+    )
+    parser.add_argument(
         "--progress-every",
         type=int,
         default=0,
@@ -1904,6 +1918,7 @@ def main(argv: list[str] | None = None) -> int:
             isin_direct_join=args.isin_direct_join,
             pending_funds=args.pending_funds,
             fee_walk=not args.no_fees,
+            company_layout=args.company_shards,
         )
     except (
         GateError,

@@ -449,6 +449,144 @@ def test_guard_window_refuses_when_the_rolling_month_adds_up():
     assert (fits + 1) * size < cc.R2_FREE_CLASS_A_OPS  # it stops before the bill, not after
 
 
+# -- the nightly reserve: only the nightly may spend the nights that follow ------------
+def test_a_manual_upload_is_refused_one_object_past_the_nightly_reserve():
+    """The period's line is shared, and the scheduled nightly is the run that must not fail.
+
+    With a 30-night period and the measured 29,756-object release, the whole period is
+    892,680 of the 900,000 line — so a manual run at the start has 7,320 free, and adding a
+    full release is refused rather than starving the nightly. The boundary is exact:
+    ``used = line - nights_left x size + 1``.
+    """
+    size = 29_756
+    nights = 30
+    line = cc.R2_WINDOW_BUDGET
+    reserve = nights * size
+    assert reserve == 892_680
+    assert line - reserve == 7_320
+    cc.guard_window(
+        used=line - reserve,
+        adding=0,
+        reserve=reserve,
+        nights_left=nights,
+        last_release_size=size,
+    )
+    with pytest.raises(cc.CostCeilingError) as error:
+        cc.guard_window(
+            used=line - reserve + 1,
+            adding=0,
+            reserve=reserve,
+            nights_left=nights,
+            last_release_size=size,
+        )
+    assert "remaining scheduled night(s) need" in str(error.value)
+    # The scheduled run is judged without the reserve: the same period is fine for it.
+    cc.guard_window(used=line - reserve + 1, adding=0)
+    # And a manual run that tries to add a whole release at the start of the period.
+    with pytest.raises(cc.CostCeilingError):
+        cc.guard_window(
+            used=0,
+            adding=size,
+            reserve=reserve,
+            nights_left=nights,
+            last_release_size=size,
+        )
+
+
+def test_only_the_scheduled_event_is_exempt_from_the_reserve():
+    """No workflow edit is needed: GitHub names the trigger in the environment."""
+    assert cc.upload_is_scheduled({"GITHUB_EVENT_NAME": "schedule"}) is True
+    assert cc.upload_is_scheduled({"GITHUB_EVENT_NAME": "workflow_dispatch"}) is False
+    assert cc.upload_is_scheduled({"GITHUB_EVENT_NAME": "push"}) is False
+    assert cc.upload_is_scheduled({}) is False  # a local run is a manual run
+
+
+def test_the_periods_ahead_and_their_pace_arithmetic():
+    """30 nights for Nov 28–Dec 27, 31 for Dec 28–Jan 27, and a projection that matches.
+
+    The plan's table (§6) is the expected value: 30 x 29,756 = 892,680, which is 99.2 % of
+    the line and why the nightly needs the whole of it.
+    """
+    from pipeline import release
+
+    assert release.period_end("2026-11-28") == "2026-12-27"
+    assert release.period_end("2026-12-27") == "2026-12-27"
+    assert release.period_end("2026-12-28") == "2027-01-27"
+    assert release.period_end("2026-02-05") == "2026-02-27"
+    assert release.period_end("2026-02-28") == "2026-03-27"
+    assert release.nights_left("2026-11-28") == 30
+    assert release.nights_left("2026-12-27") == 1
+    assert release.nights_left("2026-12-28") == 31
+    assert release.nights_left("2026-11-29") == 29
+
+    size = 29_756
+    assert (
+        release.window_projection(
+            used=0, adding=size, nights_left=30, last_release_size=size
+        )
+        == 892_680
+    )
+    pace = release.window_pace_line(
+        used=0, adding=size, nights_left=30, last_release_size=size, scheduled=False
+    )
+    assert "30 night(s) left at 29,756 each" in pace
+    assert "projected end-of-period 892,680" in pace
+    assert "held for the nightly" in pace
+    assert "scheduled nightly" in release.window_pace_line(
+        used=0, adding=size, nights_left=30, last_release_size=size, scheduled=True
+    )
+
+
+def test_a_stale_ledger_row_is_not_a_release_size():
+    """The seed rows are per-day totals, so only a recent row may size the reserve."""
+    from pipeline import release
+
+    entries = [
+        {"date": "2026-11-10", "objects": 700_000, "id": "seed"},
+        {"date": "2026-11-17", "objects": 29_756, "id": "2026-11-17.1"},
+        {"date": "2026-11-18", "objects": 29_756, "id": "2026-11-18.1"},
+    ]
+    assert release.last_release_size(entries, "2026-11-19") == 29_756
+    assert release.last_release_size([{"date": "2026-11-02", "objects": 700_000}], "2026-11-19") == 0
+    assert release.last_release_size([], "2026-11-19") == 0
+
+
+def test_a_dispatch_is_refused_where_the_same_ledger_lets_the_nightly_publish(tmp_path, monkeypatch):
+    """End-to-end: the same release and ledger, refused by event and allowed by event."""
+    from pipeline import release
+    from tests.conftest import fund_document, write_release
+
+    directory = write_release(tmp_path, [fund_document()], release_id="2026-11-28.9")
+    seed = {"entries": [{"date": "2026-11-28", "objects": 29_756, "id": "2026-11-28.1"}]}
+    documents = {"ops/usage.json": json.dumps(seed).encode()}
+
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    with pytest.raises(cc.CostCeilingError) as error:
+        release.upload_release(
+            directory,
+            client=_Store(),
+            public=_Public(documents),
+            prefix="releases/2026-11-28.9",
+            pointer_prefix="staging/latest",
+        )
+    assert "held back from any other run" in str(error.value)
+
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    report = release.upload_release(
+        directory,
+        client=_Store(),
+        public=_Public(documents),
+        prefix="releases/2026-11-28.9",
+        pointer_prefix="staging/latest",
+        verify=False,
+    )
+    assert report.failures == []
+    assert report.scheduled is True
+    assert report.window_nights_left == 30
+    assert report.window_reserve == 0
+
+
+
 def test_the_usage_ledger_is_read_and_written_around_the_release(tmp_path):
     """The guard counts operations performed, not objects still stored.
 

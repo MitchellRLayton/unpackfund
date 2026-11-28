@@ -40,6 +40,17 @@ a workflow reads. For the same reason the 33,333 figure is a
 leaves the pointer puts, `next-id`'s listings and re-tries no room in a long month — see
 ADR-0028 §Residual gaps.
 
+**The reserve, added 2026-11-28 (ADR-0028 amendment).** One period's line is shared by the
+nightly and by every manual run, and the consumer of it that must not fail is the nightly. So a
+*non-scheduled* upload has to keep `nights_left x last_release_size` free under the line
+(`guard_window(reserve=...)`); the scheduled run keeps the plain band rule. With the 2026-11
+release size that makes the current period's free space a few thousand objects: the nightly
+consumes almost all of it, and a dispatch is refused with both figures rather than quietly
+starving the next night. `release.upload_is_scheduled` reads `GITHUB_EVENT_NAME`, so no
+workflow change is needed, and the pace line printed by every real upload (used, line, nights
+left, projection) is what makes the squeeze visible before it is a refusal.
+
+
 Run from the repository root, so every path resolves as written:
 
     pnpm check:budget                                    # the ceilings, as encoded
@@ -50,7 +61,9 @@ Run from the repository root, so every path resolves as written:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -233,9 +246,22 @@ def window_ceiling(used: int) -> int:
     return band * R2_FREE_CLASS_A_OPS - BAND_MARGIN
 
 
-def assess_window(*, used: int, adding: int) -> list[Ceiling]:
-    """What this period has spent, plus this release, against the band it is in."""
-    return [Ceiling("R2 Class A, this billing period", used + adding, window_ceiling(used), "objects")]
+def assess_window(*, used: int, adding: int, reserve: int = 0) -> list[Ceiling]:
+    """What this period has spent, plus this release, plus what the remaining nights need.
+
+    ``reserve`` is zero for the scheduled nightly, which is the run the reserve exists to
+    protect. A manual upload passes `nights_left x last_release_size` here instead, so the
+    number it is judged against is "this run, and still every night until the period
+    resets" rather than "this run alone". See `upload_is_scheduled`.
+    """
+    return [
+        Ceiling(
+            "R2 Class A, this billing period",
+            used + adding + reserve,
+            window_ceiling(used),
+            "objects",
+        )
+    ]
 
 
 def assess_bucket(*, bytes: int) -> list[Ceiling]:
@@ -302,30 +328,63 @@ def guard_day(*, objects: int, already: int, release_id: str = "") -> list[Ceili
     return ceilings
 
 
-def guard_window(*, used: int, adding: int, release_id: str = "") -> list[Ceiling]:
-    """Refuse a release that would take the this period past their operating line.
+def guard_window(
+    *,
+    used: int,
+    adding: int,
+    release_id: str = "",
+    reserve: int = 0,
+    nights_left: int = 0,
+    last_release_size: int = 0,
+) -> list[Ceiling]:
+    """Refuse a release that would take this period past its operating line.
 
     This is the budget the November charge showed was missing: the per-release and per-date
     guards each passed, and the period still crossed the allowance because nothing counted it.
     `used` comes from the usage ledger (`release.read_usage`), which counts operations
     performed — the bucket's own size is the wrong number, because retention deletes old
     releases and their operations were still billed.
+
+    ``reserve`` is the part of the line held back for the scheduled nights still to come. A
+    manual run must not spend it — otherwise one dispatch can starve the nightly, which is the
+    only writer that keeps the product's data current. The scheduled run passes no reserve.
     """
-    ceilings = assess_window(used=used, adding=adding)
+    ceilings = assess_window(used=used, adding=adding, reserve=reserve)
     over = over_budget(ceilings)
     if over:
         label = f"release {release_id}" if release_id else "this release"
         detail = "\n".join(ceiling.line() for ceiling in over)
+        held = (
+            f"  the {nights_left} remaining scheduled night(s) need {reserve:,} "
+            f"({last_release_size:,} each) and are held back from any other run\n"
+            if reserve
+            else ""
+        )
         raise CostCeilingError(
             f"REFUSED: {label} would take this billing period past its Class A budget\n"
             f"{detail}\n"
             f"  {used:,} already spent in the window (usage ledger), and this release adds {adding:,}\n"
+            f"{held}"
             f"  the line is {window_ceiling(used):,} for the band this window is in; it reserves "
             f"{BAND_MARGIN:,} for the listings and copies the ledger does not count, because R2 bills "
             f"the next whole million and crossing it starts a new $4.50 charge (ADR-0028). Publishing "
             f"less, or packing the release smaller, is the fix; raising the line is an ADR amendment"
         )
     return ceilings
+
+
+def upload_is_scheduled(environ: Mapping[str, str] | None = None) -> bool:
+    """Is this upload the scheduled nightly?
+
+    Read from `GITHUB_EVENT_NAME`, which GitHub sets to ``schedule`` for the cron trigger and
+    ``workflow_dispatch`` for a manual run, so the answer needs no workflow edit and a local
+    run (no event at all) counts as manual. The distinction matters because only the nightly
+    is entitled to spend the whole period line: everything else must leave the remaining
+    nights' share untouched (ADR-0028's 2026-11-28 amendment).
+    """
+    source = os.environ if environ is None else environ
+    return source.get("GITHUB_EVENT_NAME") == "schedule"
+
 
 
 def _tree_measurement(directory: Path) -> tuple[int, int]:
