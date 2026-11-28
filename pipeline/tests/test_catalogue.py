@@ -13,7 +13,7 @@ import json
 import pytest
 
 from pipeline import catalogue, release, validate
-from tests.conftest import fund_document, write_release
+from tests.conftest import company_records, fund_document, write_company_record, write_release
 
 
 def test_shard_is_the_first_letter_and_underscore_for_the_rest():
@@ -139,24 +139,60 @@ def test_write_release_objects_is_deterministic(tmp_path):
 
 
 def test_release_descriptor_describes_the_bytes_beside_it(tmp_path):
+    import hashlib as _hashlib
+
     release_dir = write_release(tmp_path, [fund_document()])
     descriptor = json.loads((release_dir / "release.json").read_text())
     assert descriptor["kind"] == "release"
     assert descriptor["schema_version"] == 2
     assert descriptor["objects"]["tickers"]["bytes"] == (release_dir / "tickers.json").stat().st_size
-    assert descriptor["objects"]["companies"]["count"] == len(
-        list((release_dir / "companies").glob("c_*.json"))
-    )
+    assert descriptor["objects"]["companies"]["count"] == len(company_records(release_dir))
     assert descriptor["objects"]["fund_index"]["shards"] == ["T"]
+    # The packed layout (ADR-0031): the descriptor names every non-empty shard and the
+    # hash of each, so a client verifies the bytes it fetched before reading a company.
+    shards = descriptor["objects"]["companies"]["shards"]
+    assert shards["prefix"] == "companies/s/"
+    assert shards["count"] == 512
+    assert shards["files"], "the fixture release publishes at least one packed shard"
+    for key, entry in shards["files"].items():
+        path = release_dir / "companies" / "s" / f"{key}.json"
+        body = path.read_bytes()
+        assert entry["bytes"] == len(body)
+        assert entry["sha256"] == _hashlib.sha256(body).hexdigest()
+    # The per-company files are not written by the packed layout.
+    assert not list((release_dir / "companies").glob("c_*.json"))
 
 
-def test_validator_rejects_a_stale_company_shard(tmp_path):
+def test_company_shard_keys_are_pinned_across_the_pipeline_and_the_web():
+    """The same ids must land in the same shard in Python and TypeScript.
+
+    Hand-computed in each language from ``int(sha256(id), 16) % 512``; the web test
+    pins the identical pairs (``web/lib/data.test.ts``), so a change to either
+    implementation fails one side of the contract.
+    """
+    assert catalogue.company_shard_for("c_0000320193") == "1f5"
+    assert catalogue.company_shard_for("c_0000102909") == "01d"
+    assert catalogue.company_shard_for("l_0000abcdef012345") == "0e2"
+    assert catalogue.company_shard_for("f_0123456789abcdef") == "0da"
+    assert catalogue.company_shard_for("c_0000001750") == "0e6"
+    assert catalogue.company_shard_for("c_0000789019") == "182"
+
+
+def test_validator_rejects_a_stale_company_record(tmp_path):
     release_dir = write_release(tmp_path, [fund_document()])
-    shard_path = next((release_dir / "companies").glob("c_*.json"))
-    shard = json.loads(shard_path.read_text())
-    shard["funds"][0][1] += 1
-    shard_path.write_text(json.dumps(shard, indent=2, sort_keys=True) + "\n")
+    records = company_records(release_dir)
+    company_id = sorted(records)[0]
+    record = json.loads(json.dumps(records[company_id]))
+    record["funds"][0][1] += 1
+    write_company_record(release_dir, company_id, record)
     assert validate.validate(release_dir) == 1
+
+
+def test_a_dual_write_release_validates_and_warns_about_the_extra_layout(tmp_path):
+    """The rollout's one dual-write night is a valid release, not a failure (ADR-0031)."""
+    release_dir = write_release(tmp_path, [fund_document()], company_layout="both")
+    assert (release_dir / "companies").glob("c_*.json")
+    assert validate.validate(release_dir) == 0
 
 
 def test_validator_rejects_a_ticker_list_that_omits_a_fund(tmp_path):

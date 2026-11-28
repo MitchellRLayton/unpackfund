@@ -111,6 +111,7 @@ def write_release(
     securities_source: dict | None = None,
     countries: dict[str, str] | None = None,
     countries_fallback: dict | None = None,
+    company_layout: str = "shards",
 ) -> Path:
     """Write ``documents`` as a release directory, the way ``build.py`` does.
 
@@ -125,7 +126,9 @@ def write_release(
     both shapes — with and without a country — in reach of the validator's tests.
     ``countries_fallback`` is the ``sources``/``agreement`` block a fallback build
     publishes beside it, so the validator's checks of that block have a shape to run
-    against offline.
+    against offline. ``company_layout`` is passed straight through to the browser-object
+    writer, so the fixture takes the production layout (packed shards, ADR-0031) by
+    default and ``"both"`` exercises the one-release dual-write the rollout allows.
     """
     release_dir = root / "releases" / release_id
     (release_dir / "funds").mkdir(parents=True, exist_ok=True)
@@ -163,6 +166,7 @@ def write_release(
         securities_source=securities_source,
         countries=countries,
         countries_fallback=countries_fallback,
+        company_layout=company_layout,
     )
     return release_dir
 

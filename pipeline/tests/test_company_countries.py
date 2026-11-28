@@ -26,7 +26,7 @@ from pipeline import build as build_mod
 from pipeline import company_countries, fixtures, validate
 from pipeline.artifact import canonical_bytes
 
-from .conftest import write_release
+from .conftest import company_records, write_company_record, write_release
 
 #: The Apple row the sample filing resolves to (``CIK 320193``). One company is
 #: enough to exercise the descriptor, the projection and the counts.
@@ -310,7 +310,7 @@ def test_the_fixture_release_publishes_a_valid_map(tmp_path, capsys):
     assert entry["path"] == "companies/countries.json"
     assert entry["bytes"] == (release_dir / "companies/countries.json").stat().st_size
     # And the shard carries the same fact: one decision, two renderings.
-    shard = json.loads((release_dir / f"companies/{APPLE}.json").read_text())
+    shard = company_records(release_dir)[APPLE]
     assert shard["country"] == "US"
 
 
@@ -320,7 +320,7 @@ def test_a_release_without_the_object_is_valid(tmp_path):
     release_dir = write_release(tmp_path, [fixtures.sample_document()])
     assert validate.validate(release_dir) == 0
     assert not (release_dir / "companies/countries.json").exists()
-    shard = json.loads((release_dir / f"companies/{APPLE}.json").read_text())
+    shard = company_records(release_dir)[APPLE]
     assert "country" not in shard
 
 
@@ -414,13 +414,12 @@ def _undecide(release_dir, contested: dict[str, str]) -> None:
     The shape a release has when the vote refused a company: the shard is published,
     the shard carries no `country`, and the contested map is the only answer.
     """
-    # The shard is the company's own record, so it has to lose the country too: the
-    # projection gate compares the map against the shards, not against itself.
-    for shard_path in (release_dir / "companies").glob("c_*.json"):
-        shard = json.loads(shard_path.read_text())
-        if "country" in shard:
-            del shard["country"]
-            shard_path.write_bytes(company_countries.canonical_bytes(shard))
+    # The company record is the shard's own copy, so it has to lose the country too: the
+    # projection gate compares the map against the records, not against itself.
+    for company_id, record in company_records(release_dir).items():
+        if "country" in record:
+            record.pop("country")
+            write_company_record(release_dir, company_id, record)
     path = release_dir / "companies/countries.json"
     document = json.loads(path.read_text())
     document["contested_rule"] = company_countries.CONTESTED_RULE
@@ -499,7 +498,7 @@ def test_the_shard_and_the_map_are_written_from_one_decision(tmp_path, country):
     # projection check protects, asserted here without going through the validator.
     release_dir = _release(tmp_path, countries={APPLE: country})
     document = json.loads((release_dir / "companies/countries.json").read_text())
-    shard = json.loads((release_dir / f"companies/{APPLE}.json").read_text())
+    shard = company_records(release_dir)[APPLE]
     assert document["companies"] == {APPLE: country}
     assert shard["country"] == country
 

@@ -13,7 +13,10 @@ large one:
     index/{L}.json          bytes + sha256 per fund, sharded by first character
     catalogue.json          ticker -> name, issuer, ETF flag, coverage, filed net assets
     companies/index.json    company_id -> name, ticker, holder count (search)
-    companies/{id}.json     company_id -> [[ticker, weight_bp], …] (reverse X-Ray)
+    companies/s/{shard}.json  company_id -> name, ticker, country, holders (reverse X-Ray);
+                            up to 512 packed shards, three hex digits of sha256(id) mod 512
+    companies/{id}.json     the same record, one file per company — the layout a release
+                            carried before the shards, kept for the dual-read window
     companies/countries.json  company_id -> ISO country, for the ledger's country tag
     benchmarks/{T}.json     one configured benchmark's traced weights, pre-rolled
     manifest.json           the full file inventory, for audits and `release verify`
@@ -28,10 +31,21 @@ Two rules keep the shards honest:
 ``weight_bp`` in a company shard is the fund's *own* weight for that company, the
 same integer basis points as the fund document — not a portfolio weight. The
 look-through sum stays in the browser (math skill §1).
+
+**Why companies are packed (2026-11-28).** One company record is ~1.4 kB, but there are
+~19,800 of them, and R2 bills a Class A write the same for 1 kB and 1 MB: object count,
+not bytes, is what a nightly release costs. Packing them into 512 shards takes a release
+from ~29,700 objects to ~10,440 (ADR-0031), which is what keeps 31 nights inside the free
+million. Presence of `objects.companies.shards` is the switch: a client that finds it
+reads the shards; one that does not reads the per-company files, so the bundle can ship
+before the data does (`data-contract-and-release` §8).
+
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from pathlib import Path
 from collections.abc import Mapping
@@ -46,6 +60,22 @@ SHARD_OTHER = "_"
 
 #: A release larger than this many company shards is a bug, not a big universe.
 MAX_COMPANIES = 200_000
+
+#: The packed company layout's modulus. 512 shards put a release at ~10,440 objects a night
+#: (ADR-0031): 256 would double the largest shard for no object saving, and 1,024 adds 512
+#: writes a night (~16k a period) for a shard-size gain nothing needs.
+COMPANY_SHARD_COUNT = 512
+
+#: Where the packed shards live. The prefix is in the descriptor, so a client never guesses it.
+COMPANY_SHARD_PREFIX = "companies/s/"
+
+#: The packed shard body's own version. Separate from the fund document's `SCHEMA_VERSION`:
+#: this object is a different shape with a different reader.
+COMPANY_SHARD_SCHEMA_VERSION = 1
+
+#: How a release may publish company records. `files` is the pre-2026-11-28 layout, `shards`
+#: is the packed one, and `both` is the one-release dual-write the rollout allows.
+COMPANY_SHARD_LAYOUTS = ("files", "both", "shards")
 
 
 def shard_for(ticker: str) -> str:
@@ -199,6 +229,80 @@ def company_objects(
     return {"as_of": as_of, "companies": index}, shards
 
 
+def company_shard_for(company_id: str) -> str:
+    """The packed shard a company id belongs to: three hex digits of ``sha256(id) mod 512``.
+
+    The same shape as `shard_for` above — one function decides the shard, and the writer and
+    the validator both call it — but keyed by a digest rather than a first character: every
+    ``c_`` id starts with the same letter, so a first-character shard would put all 19,800
+    companies in one object. Only the low 16 bits matter for ``% 512``, which is why the
+    digest's last two bytes are enough; the web reader implements the same rule with the
+    last four hex digits (`web/lib/data.ts`).
+    """
+    digest = hashlib.sha256(company_id.encode("utf-8")).digest()
+    return f"{int.from_bytes(digest[-2:], 'big') % COMPANY_SHARD_COUNT:03x}"
+
+
+def company_shard_bytes(document: dict[str, Any]) -> bytes:
+    """Compact bytes for a packed shard: fixed key order, no whitespace, trailing newline.
+
+    Deliberately not ``artifact.canonical_bytes``: that one is indented because a fund
+    document is diffed by humans, and indentation is ~2.5x the bytes for the same data.
+    A shard is fetched by a browser and read by nothing (``companies/countries.json`` and
+    ``benchmarks.canonical_bytes`` make the same call); byte stability comes from the fixed
+    key order and the sorted maps, not the whitespace.
+    """
+    return (json.dumps(document, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def pack_company_shards(
+    as_of: str, shards: Mapping[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Per-company reverse-X-Ray documents → up to 512 packed company shards.
+
+    ``shards`` is `company_objects`' second return value: one small document per company.
+    The packed row drops the two fields that would repeat in every one (``as_of``,
+    ``company_id``) because the shard carries them once. Ids, shard keys and holders are
+    sorted, so two builds of one release produce identical bytes (invariant I5).
+    """
+    packed: dict[str, dict[str, Any]] = {}
+    for company_id in sorted(shards):
+        document = shards[company_id]
+        key = company_shard_for(company_id)
+        shard = packed.setdefault(
+            key,
+            {
+                "schema_version": COMPANY_SHARD_SCHEMA_VERSION,
+                "kind": "company_shard",
+                "as_of": as_of,
+                "shard": key,
+                "companies": {},
+            },
+        )
+        entry: dict[str, Any] = {"name": document["name"], "ticker": document["ticker"]}
+        if document.get("country"):
+            entry["country"] = document["country"]
+        entry["funds"] = document["funds"]
+        shard["companies"][company_id] = entry
+    return dict(sorted(packed.items()))
+
+
+def company_shard_descriptor(
+    shard_files: Mapping[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """The descriptor block for the packed layout; presence is the client's switch.
+
+    Only non-empty shards are listed, and each entry carries the two facts a client needs to
+    verify what it fetched. The path is ``prefix + key + ".json"`` — 512 full paths would be
+    most of the pointer's weight for information the prefix already gives.
+    """
+    return {
+        "prefix": COMPANY_SHARD_PREFIX,
+        "count": COMPANY_SHARD_COUNT,
+        "files": dict(sorted(shard_files.items())),
+    }
+
+
 def release_object(
     *,
     header: dict[str, Any],
@@ -263,6 +367,7 @@ def write_release_objects(
     countries_fallback: Mapping[str, Any] | None = None,
     countries_contested: Mapping[str, str] | None = None,
     countries_overrides: Mapping[str, Any] | None = None,
+    company_layout: str = "shards",
 ) -> dict:
     """Write the objects a browser reads and describe them in ``release.json``.
 
@@ -314,8 +419,29 @@ def write_release_objects(
 
     company_index, company_shards = company_objects(release, documents, countries)
     company_index_entry = write("companies/index.json", company_index)
-    for company_id, document in company_shards.items():
-        write(f"companies/{company_id}.json", document)
+    if company_layout not in COMPANY_SHARD_LAYOUTS:
+        raise ValueError(
+            f"company_layout {company_layout!r} is not one of {', '.join(COMPANY_SHARD_LAYOUTS)}"
+        )
+    # The legacy layout is written only inside the dual-read window (`files`/`both`). The
+    # packed layout is what the nightly publishes, because object count — not bytes — is
+    # what a release costs (ADR-0031).
+    if company_layout in ("files", "both"):
+        for company_id, document in company_shards.items():
+            write(f"companies/{company_id}.json", document)
+    shard_files: dict[str, dict[str, Any]] = {}
+    if company_layout in ("shards", "both"):
+        for key, document in pack_company_shards(release, company_shards).items():
+            relative = f"{COMPANY_SHARD_PREFIX}{key}.json"
+            body = company_shard_bytes(document)
+            target = release_dir / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+            sizes[relative] = len(body)
+            # `{bytes, sha256}` and no `path`: the client builds the path from the prefix,
+            # and 512 full paths would be most of the pointer's weight.
+            shard_files[key] = {"bytes": len(body), "sha256": sha256_hex(body)}
+    company_files_written = len(company_shards) if company_layout in ("files", "both") else 0
 
     # The company→country map the ledger tags rows with (operator's instruction,
     # 2026-11-02). Optional by presence, like the benchmark: a release that decided no
@@ -415,6 +541,14 @@ def write_release_objects(
                 "index": company_index_entry,
                 "prefix": "companies/",
                 "count": len(company_shards),
+                # Presence is the switch: a client that finds `shards` reads them, and one
+                # that does not reads `companies/{id}.json` as it always has (dual read,
+                # data-contract-and-release §8). The 2026-11-28 nightly publishes shards.
+                **(
+                    {"shards": company_shard_descriptor(shard_files)}
+                    if shard_files
+                    else {}
+                ),
                 **({"countries": countries_entry} if countries_entry else {}),
             },
             "aliases": {
@@ -441,7 +575,8 @@ def write_release_objects(
     summary = (
         f"{len(sizes):,} object(s), {total / 1e6:.2f} MB — "
         f"tickers {sizes['tickers.json'] / 1e3:.0f} kB, catalogue {sizes['catalogue.json'] / 1e3:.0f} kB, "
-        f"{len(shard_entries)} index shard(s), {len(company_shards):,} company shard(s) "
+        f"{len(shard_entries)} index shard(s), {len(company_shards):,} company record(s) in "
+        f"{len(shard_files)} packed shard(s) + {company_files_written:,} per-company file(s) "
         f"({sum(size for path, size in sizes.items() if path.startswith('companies/')) / 1e6:.1f} MB), "
         f"{len(alias_entries):,} alias(es) ({sizes['aliases.json'] / 1e3:.0f} kB), "
         + "".join(
@@ -471,15 +606,23 @@ def write_release_objects(
 
 
 __all__ = [
+    "COMPANY_SHARD_COUNT",
+    "COMPANY_SHARD_LAYOUTS",
+    "COMPANY_SHARD_PREFIX",
+    "COMPANY_SHARD_SCHEMA_VERSION",
     "MAX_COMPANIES",
     "SHARD_OTHER",
     "alias_object",
     "catalogue_object",
     "company_objects",
+    "company_shard_bytes",
+    "company_shard_descriptor",
+    "company_shard_for",
     "encode",
     "gzip_ratio",
     "index_shards",
     "object_entry",
+    "pack_company_shards",
     "release_object",
     "shard_for",
     "summarise",

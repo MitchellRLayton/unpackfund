@@ -112,7 +112,7 @@ def test_uploads_every_object_then_the_pointer(release_dir):
     }
     assert published == on_disk
     assert {"release.json", "tickers.json", "catalogue.json", "index/T.json"} <= published
-    assert any(key.startswith("companies/c_") for key in published)
+    assert any(key.startswith("companies/s/") for key in published)
     for item in report.objects:
         assert item.verified and item.allow_origin == release.DEFAULT_ORIGIN
         assert storage.objects[item.key][1] == IMMUTABLE

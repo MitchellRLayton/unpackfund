@@ -31,6 +31,7 @@ from . import paths
 from . import pending as pending_mod
 from . import sizes
 from . import benchmarks as benchmarks_mod
+from . import catalogue as catalogue_mod
 from . import classification_generated
 from . import company_countries as company_countries_mod
 from .artifact import LARGE_FUND_BYTES, MAX_FUND_BYTES, SCHEMA_VERSION
@@ -85,6 +86,12 @@ WARNING_ENUM = {
 }
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RELEASE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d+)?$")
+#: A shards-only release must publish no more than this many files. The packed company
+#: layout puts one at ~10,400 objects a night (ADR-0031); 15,000 leaves room for a universe
+#: ~40 % larger before the next decision. It is a **structural** gate, not the Class A line
+#: (`cost_ceilings.guard_release`): this one fails a release that quietly grew a new
+#: per-entity object family, and the Class A gate fails one that cannot be uploaded at all.
+MAX_RELEASE_FILES = 15_000
 #: An N-MFP series id, and the two forms that make a series a money-market fund.
 MMFP_SERIES_RE = re.compile(r"^S\d{9}$")
 MMF_FORMS = ("N-MFP2", "N-MFP3")
@@ -1055,7 +1062,154 @@ def _check_benchmarks(release_dir: Path, funds: list[dict], report: Report) -> N
         report.ok("benchmarks.rollup", f"{label} matches the fund document ({len(weights):,} companies)")
 
 
-def _check_company_countries(release_dir: Path, report: Report) -> None:
+def _read_release_descriptor(release_dir: Path) -> dict[str, Any]:
+    """`release.json` as a dict, or `{}` when it is absent or unreadable.
+
+    The checks that need the descriptor report it themselves; this helper exists so a
+    company-layout question never becomes an exception in the validator.
+    """
+    path = release_dir / "release.json"
+    if not path.is_file():
+        return {}
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _company_records(
+    release_dir: Path, descriptor: dict[str, Any], report: Report
+) -> tuple[dict[str, dict[str, Any]], str]:
+    """Every published company record, from whichever layout this release uses.
+
+    One reader for both layouts, so the reverse-index and country checks cannot disagree
+    about the shape they read (ADR-0031). In the packed layout it also verifies the three
+    things a packed release can get wrong and still look plausible: the shard bytes against
+    the descriptor's `{bytes, sha256}`, the shard's own identity, and that every company sits
+    at the shard its own id computes.
+    """
+    plan = ((descriptor.get("objects") or {}).get("companies") or {}).get("shards")
+    if not isinstance(plan, dict):
+        records: dict[str, dict[str, Any]] = {}
+        for path in sorted((release_dir / "companies").glob("*.json")):
+            # Only a company record is a record. The directory also carries browser objects
+            # — index.json, countries.json, sizes.json — and counting one of those as a
+            # company failed the 2026-11-07 refresh by exactly one company.
+            if not COMPANY_ID_RE.match(path.stem):
+                continue
+            try:
+                document = json.loads(path.read_text())
+            except (OSError, ValueError):
+                report.fail("companies.shard", f"{path.name} is unreadable")
+                continue
+            if document.get("company_id") != path.stem or document.get("as_of") != release_dir.name:
+                report.fail("companies.shard", f"{path.name}: identity or as_of disagrees")
+                continue
+            records[path.stem] = document
+        report.ok("companies.layout", f"per-company files, {len(records):,} record(s)")
+        return records, "files"
+
+    files = plan.get("files")
+    if not isinstance(files, dict):
+        report.fail("companies.shards", "objects.companies.shards has no files object")
+        return {}, "shards"
+    if plan.get("prefix") != catalogue_mod.COMPANY_SHARD_PREFIX:
+        report.fail("companies.shards.prefix", repr(plan.get("prefix")))
+    if plan.get("count") != catalogue_mod.COMPANY_SHARD_COUNT:
+        report.fail(
+            "companies.shards.count",
+            f"{plan.get('count')!r} != {catalogue_mod.COMPANY_SHARD_COUNT}",
+        )
+    records = {}
+    placed: dict[str, str] = {}
+    for key in sorted(files):
+        entry = files[key]
+        if not isinstance(entry, dict):
+            report.fail("companies.shards.entry", f"{key!r} is not a bytes/sha256 object")
+            continue
+        if not re.fullmatch(r"[0-9a-f]{3}", key):
+            report.fail("companies.shards.key", f"{key!r} is not three lowercase hex digits")
+            continue
+        path = release_dir / catalogue_mod.COMPANY_SHARD_PREFIX / f"{key}.json"
+        if not path.is_file():
+            report.fail("companies.shards.file", f"shard {key} is described but absent")
+            continue
+        body = path.read_bytes()
+        if entry.get("bytes") != len(body) or entry.get("sha256") != hashlib.sha256(body).hexdigest():
+            report.fail("companies.shards.hash", f"shard {key}: bytes/hash disagree with the descriptor")
+            continue
+        try:
+            document = json.loads(body)
+        except ValueError:
+            report.fail("companies.shards.json", f"shard {key} is not JSON")
+            continue
+        if (
+            document.get("kind") != "company_shard"
+            or document.get("schema_version") != catalogue_mod.COMPANY_SHARD_SCHEMA_VERSION
+            or document.get("as_of") != release_dir.name
+            or document.get("shard") != key
+        ):
+            report.fail("companies.shards.identity", f"shard {key}: kind/schema/as_of/shard disagrees")
+            continue
+        companies = document.get("companies")
+        if not isinstance(companies, dict):
+            report.fail("companies.shards.schema", f"shard {key} has no companies object")
+            continue
+        for company_id, record in companies.items():
+            if not COMPANY_ID_RE.match(company_id):
+                report.fail("companies.shards.id", f"shard {key} carries {company_id!r}")
+                continue
+            computed = catalogue_mod.company_shard_for(company_id)
+            if computed != key:
+                report.fail(
+                    "companies.shards.placement",
+                    f"{company_id} sits in shard {key} but its id computes {computed}",
+                )
+                continue
+            if company_id in records:
+                report.fail(
+                    "companies.shards.duplicate",
+                    f"{company_id} appears in shards {placed[company_id]} and {key}",
+                )
+                continue
+            if not isinstance(record.get("name"), str) or not isinstance(record.get("funds"), list):
+                report.fail("companies.shards.schema", f"{company_id}: name/funds missing")
+                continue
+            records[company_id] = record
+            placed[company_id] = key
+    shard_dir = release_dir / catalogue_mod.COMPANY_SHARD_PREFIX
+    on_disk = {path.stem for path in shard_dir.glob("*.json")} if shard_dir.is_dir() else set()
+    if on_disk != set(files):
+        report.fail(
+            "companies.shards.set",
+            f"described {len(files)} != on disk {len(on_disk)} "
+            f"(extra {sorted(on_disk - set(files))[:3]}, missing {sorted(set(files) - on_disk)[:3]})",
+        )
+    legacy = [
+        path.name
+        for path in (release_dir / "companies").glob("*.json")
+        if COMPANY_ID_RE.match(path.stem)
+    ]
+    if legacy:
+        report.warn(
+            "companies.layout",
+            f"dual-write release: {len(legacy):,} per-company file(s) beside {len(files)} shard(s)",
+        )
+    else:
+        report.ok(
+            "companies.shards",
+            f"{len(files)} shard(s) hold {len(records):,} companies at their computed key",
+        )
+    return records, "shards" if not legacy else "both"
+
+
+def _check_company_countries(
+    release_dir: Path,
+    descriptor: dict[str, Any],
+    records: dict[str, dict[str, Any]],
+    report: Report,
+) -> None:
     """The country map is an inference, so the release has to show its work.
 
     Two things are checked, and both are real failures rather than warnings:
@@ -1073,47 +1227,24 @@ def _check_company_countries(release_dir: Path, report: Report) -> None:
     ``counts`` is recomputed from the two sources rather than trusted, because it is
     the number a reader quotes when they ask how much of the release is placed.
     """
-    descriptor_path = release_dir / "release.json"
-    if not descriptor_path.exists():
-        report.fail("countries", "release.json is missing, so no country map is described")
-        return
-    try:
-        descriptor = json.loads(descriptor_path.read_text())
-    except (OSError, ValueError) as error:
-        report.fail("countries", f"release.json is unreadable: {error}")
-        return
     entry = ((descriptor.get("objects") or {}).get("companies") or {}).get("countries")
     path = release_dir / "companies" / "countries.json"
     published = path.exists()
 
-    decided: dict[str, str] = {}
-    #: Every company the release publishes a shard for, decided or not. The contested
+    #: Every company the release publishes a record for, decided or not. The contested
     #: map is checked against this, not against `decided`: a contested company is by
-    #: definition one the vote did not decide, so it has a shard and no country.
-    shard_ids: set[str] = set()
-    shards = 0
-    for shard_path in sorted((release_dir / "companies").glob("*.json")):
-        # Only a company shard is a shard. The directory also carries browser objects
-        # — ``index.json``, ``countries.json``, and the size table ``sizes.json`` — and
-        # counting one of those as a company failed the 2026-11-07 refresh by exactly
-        # one company. The id shape is the filter, so a future object cannot do it again.
-        if not COMPANY_ID_RE.match(shard_path.stem):
-            continue
-        try:
-            shard = json.loads(shard_path.read_text())
-        except (OSError, ValueError):
-            report.fail("countries.shard", f"{shard_path.name} is unreadable")
-            continue
-        shards += 1
-        shard_ids.add(shard.get("company_id") or shard_path.stem)
-        country = shard.get("country")
+    #: definition one the vote did not decide, so it has a record and no country.
+    shard_ids: set[str] = set(records)
+    shards = len(records)
+    decided: dict[str, str] = {}
+    for company_id, record in sorted(records.items()):
+        country = record.get("country")
         if country is None:
             continue
-        company_id = shard.get("company_id") or shard_path.stem
         if not company_countries_mod.is_country_code(country):
             report.fail(
                 "countries.shard",
-                f"{shard_path.name} carries country {country!r}, which is not ISO alpha-2",
+                f"{company_id} carries country {country!r}, which is not ISO alpha-2",
             )
             continue
         decided[company_id] = country
@@ -1766,6 +1897,29 @@ def _check_budget(release_dir: Path, report: Report) -> None:
         f"{large} over {LARGE_FUND_BYTES:,} B, release {total:,} B",
     )
 
+    # The structural object budget, for the packed company layout only (ADR-0031). A
+    # dual-write release is transitional and exempt: it is the one night that carries both
+    # layouts, and the file-count gate would fail it for doing exactly what the rollout says.
+    descriptor = _read_release_descriptor(release_dir)
+    plan = ((descriptor.get("objects") or {}).get("companies") or {}).get("shards")
+    legacy = any(
+        COMPANY_ID_RE.match(path.stem)
+        for path in (release_dir / "companies").glob("*.json")
+    )
+    if isinstance(plan, dict) and not legacy:
+        files = sum(1 for path in release_dir.rglob("*") if path.is_file())
+        if files > MAX_RELEASE_FILES:
+            report.fail(
+                "budget.files",
+                f"{files:,} files in a shards-only release, over the "
+                f"{MAX_RELEASE_FILES:,}-file structural budget",
+            )
+        else:
+            report.ok(
+                "budget.files",
+                f"{files:,} files, inside the {MAX_RELEASE_FILES:,} shards-only budget",
+            )
+
 
 # -- the objects a browser reads -------------------------------------------
 #: `release.json` is the document the pointer publishes; its shape is versioned
@@ -1827,7 +1981,13 @@ def _check_mmf_aliases(release_dir: Path, funds: list[dict], report: Report) -> 
         report.ok("mmf_aliases", f"{len(aliases)} money-market ticker(s), none published")
 
 
-def _check_catalogue(release_dir: Path, manifest: dict, funds: list[dict], report: Report) -> None:
+def _check_catalogue(
+    release_dir: Path,
+    manifest: dict,
+    funds: list[dict],
+    report: Report,
+    companies: dict[str, dict[str, Any]] | None = None,
+) -> None:
     """The pointer, the catalogue, and the reverse index must describe this release.
 
     These are the objects a browser fetches, and each one is a place a release can
@@ -1966,7 +2126,7 @@ def _check_catalogue(release_dir: Path, manifest: dict, funds: list[dict], repor
         if not report.failures:
             report.ok("index", f"{len(index)} funds across {len(list(index_dir.glob('*.json')))} shard(s)")
 
-    _check_reverse_index(release_dir, manifest, by_ticker, report)
+    _check_reverse_index(release_dir, manifest, by_ticker, report, companies=companies)
     _check_aliases(release_dir, manifest, tickers, report)
     _check_securities(release_dir, manifest, tickers, report)
 
@@ -2103,7 +2263,11 @@ def _check_securities(
 
 
 def _check_reverse_index(
-    release_dir: Path, manifest: dict, by_ticker: dict[str, dict], report: Report
+    release_dir: Path,
+    manifest: dict,
+    by_ticker: dict[str, dict],
+    report: Report,
+    companies: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Every company shard must be exactly the reverse of the fund documents.
 
@@ -2165,19 +2329,21 @@ def _check_reverse_index(
             report.fail("companies.index.name", f"{company_id}: {name!r} != {names[company_id]!r}")
             break
 
+    if companies is None:
+        # Direct callers (tests, one-off audits) may not have read the layout first; the
+        # release itself always has, and `validate()` passes it so the shards are read once.
+        companies, _layout = _company_records(
+            release_dir, _read_release_descriptor(release_dir), report
+        )
     checked = 0
     for company_id, funds in expected.items():
-        path = release_dir / "companies" / f"{company_id}.json"
-        if not path.is_file():
-            report.fail("companies.shard", f"{company_id} is indexed but has no shard")
-            continue
-        shard = json.loads(path.read_text())
-        if shard.get("company_id") != company_id or shard.get("as_of") != manifest.get("as_of"):
-            report.fail("companies.shard", f"{path.name}: identity or as_of disagrees")
+        record = companies.get(company_id)
+        if record is None:
+            report.fail("companies.shard", f"{company_id} is indexed but has no record in this release")
             continue
         published = {
             ticker: weight
-            for ticker, weight in shard.get("funds") or []
+            for ticker, weight in record.get("funds") or []
             if isinstance(ticker, str) and isinstance(weight, int)
         }
         if published != funds:
@@ -2191,12 +2357,22 @@ def _check_reverse_index(
                 f"{company_id}: missing {missing}, extra {extra}, wrong {wrong}",
             )
             continue
-        if len(published) != len(shard.get("funds") or []):
-            report.fail("companies.shard", f"{path.name}: duplicate ticker in funds[]")
+        if len(published) != len(record.get("funds") or []):
+            report.fail("companies.shard", f"{company_id}: duplicate ticker in funds[]")
+            continue
+        if company_id in names and record.get("name") != names[company_id]:
+            report.fail(
+                "companies.shard.name",
+                f"{company_id}: {record.get('name')!r} != {names[company_id]!r} "
+                "(the label comes from the largest holding)",
+            )
             continue
         checked += 1
     if not report.failures:
-        report.ok("companies", f"{checked} shard(s) are the exact reverse of the funds")
+        report.ok(
+            "companies",
+            f"{checked} company record(s) are the exact reverse of the funds",
+        )
 
 
 def validate(release_dir: Path) -> int:
@@ -2212,10 +2388,14 @@ def validate(release_dir: Path) -> int:
         _check_fund(document, report)
     _check_fund_of_funds_release(funds, report)
     _check_identified_release(manifest, funds, report)
-    _check_catalogue(release_dir, manifest, funds, report)
+    # The company layout is read once: the packed layout is 512 objects, and the
+    # reverse-index and country checks must agree about which layout they read (ADR-0031).
+    descriptor = _read_release_descriptor(release_dir)
+    companies, _company_layout = _company_records(release_dir, descriptor, report)
+    _check_catalogue(release_dir, manifest, funds, report, companies=companies)
     _check_mmf_aliases(release_dir, funds, report)
     _check_benchmarks(release_dir, funds, report)
-    _check_company_countries(release_dir, report)
+    _check_company_countries(release_dir, descriptor, companies, report)
     _check_sizes(release_dir, report)
     _check_fees_release(release_dir, funds, report)
     _check_pending(release_dir, manifest, funds, report)
