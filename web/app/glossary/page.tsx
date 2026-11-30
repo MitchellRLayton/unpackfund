@@ -31,24 +31,14 @@ const SECTIONS: readonly ReadingSection[] = GLOSSARY_TERMS.map((term) => ({
 export default function GlossaryPage() {
   return (
     <ReadingLayout
-      eyebrow="How it works"
       title="Glossary"
-      lede="The words this site uses when a number needs explaining, defined the way the code computes them. Where a definition and a figure disagree, the figure is right and the definition is a bug."
+      lede="Plain definitions of the terms on this site."
       meta={`Effective ${EFFECTIVE_DATE} · copy ${LEGAL_COPY_VERSION}`}
       sections={SECTIONS}
     >
       <p>
-        A word with a dotted underline in the prose opens the short version without
-        leaving the sentence; the link under it comes here for the rest. Every entry says
-        where the word appears, so a reader who met it on a number can find the number
-        again.
-      </p>
-      <p>
-        Definitions are checked against the code rather than against how the words are
-        usually used, because a definition that reads well and describes a different
-        denominator is a claim about somebody&rsquo;s money. The method behind the terms —
-        sources, matching, the look-through arithmetic and its limits — is on the{" "}
-        <Link href="/methodology/">methodology page</Link>.
+        Short definitions of the terms on this site. The full method is on{" "}
+        <Link href="/methodology/">How it works</Link>.
       </p>
 
       <nav className={styles.index} aria-label="Jump to a letter">

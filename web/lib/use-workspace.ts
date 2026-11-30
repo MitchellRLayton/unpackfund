@@ -26,6 +26,7 @@ import { useLedger } from "./use-ledger";
 import { usePortfolio, type PortfolioState } from "./use-portfolio";
 import {
   useBenchmark,
+  useCompanySizes,
   useCountries,
   useFunds,
   useRelease,
@@ -35,6 +36,7 @@ import { useSecurities, type SecuritiesState } from "./use-securities";
 import { useStyleBenchmark, type StyleBenchmarkResult } from "./use-style-benchmark";
 import type {
   BenchmarkComparison,
+  CompanySizes,
   DirectHolding,
   FundDocument,
   Ledger,
@@ -94,6 +96,8 @@ export interface WorkspaceModel {
    * company tag keeps `countryOf`, which is still "we decline to place it".
    */
   contested: Record<string, string>;
+  /** Zone-percentile size table, loaded lazily when the Markets lens is active. */
+  sizes?: CompanySizes | null;
 }
 
 /** One shared empty map: a fresh `{}` per render would re-run every memo that reads it. */
@@ -228,6 +232,7 @@ export function useWorkspace(): WorkspaceModel {
   // The view state is read from the store rather than held in React, so the address
   // bar, the back button and the tabs cannot disagree.
   const snapshot = getSnapshot();
+  const sizesLoad = useCompanySizes(snapshot.lens === "markets" ? releaseData : null);
 
   return {
     ready: portfolio.ready,
@@ -261,5 +266,6 @@ export function useWorkspace(): WorkspaceModel {
     fundByTicker,
     countryOf,
     contested: countriesLoad.data?.contested ?? EMPTY_CONTESTED,
+    sizes: sizesLoad.data,
   };
 }

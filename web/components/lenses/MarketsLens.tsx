@@ -29,6 +29,7 @@
  */
 
 import { TableScroll } from "@/components/TableScroll";
+import { PortfolioSizeSplit } from "@/components/size/SizeSplitSection";
 import { useMemo } from "react";
 
 import { flagEmoji } from "@/lib/country-flag";
@@ -496,6 +497,11 @@ export function MarketsLens({ model }: LensProps) {
           </table>
         </TableScroll>
       </LensSection>
+      {model.sizes && ledger ? (
+        <LensSection title="By company size">
+          <PortfolioSizeSplit ledger={ledger} sizes={model.sizes} />
+        </LensSection>
+      ) : null}
     </div>
   );
 }

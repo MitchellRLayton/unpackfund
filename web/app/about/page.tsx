@@ -27,13 +27,11 @@ const SECTIONS: readonly ReadingSection[] = [
   { id: "cost", title: "What it costs, and why" },
   { id: "mistakes", title: "Reporting a mistake" },
   { id: "limits", title: "Limits worth knowing" },
-  { id: "elsewhere", title: "Elsewhere on this site" },
 ];
 
 export default function AboutPage() {
   return (
     <ReadingLayout
-      eyebrow="How it works"
       title="About UnpackFund"
       lede="UnpackFund shows what a fund actually holds, so you can see the companies underneath it. It is one person's free tool, built from public SEC filings, with no account, no tracking and no advertising."
       meta={`Effective ${EFFECTIVE_DATE} · copy ${LEGAL_COPY_VERSION}`}
@@ -83,14 +81,6 @@ export default function AboutPage() {
         concentration metrics withheld rather than shown against a partial view. And none
         of this is investment advice — <Link href="/disclaimer/">the disclaimer</Link>{" "}
         says what that means in plain words.
-      </p>
-
-      <h2 id="elsewhere">Elsewhere on this site</h2>
-      <p>
-        <Link href="/methodology/">Methodology</Link> ·{" "}
-        <Link href="/glossary/">Glossary</Link> ·{" "}
-        <Link href="/disclaimer/">Disclaimer</Link> ·{" "}
-        <Link href="/privacy/">Privacy</Link> · <Link href="/terms/">Terms</Link>
       </p>
     </ReadingLayout>
   );

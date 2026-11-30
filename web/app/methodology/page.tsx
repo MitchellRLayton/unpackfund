@@ -66,9 +66,8 @@ const SECTIONS: readonly ReadingSection[] = [
 export default function MethodologyPage() {
   return (
     <ReadingLayout
-      eyebrow="How it works"
       title="Methodology"
-      lede="How every number on this site is produced, so a reader can decide how much to trust it. When the method changes, the version above changes, and the previous version stays readable in the site's public history."
+      lede="How every number on this site is produced, so a reader can decide how much to trust it. When the method changes, the version below changes, and the previous version stays readable in the site's public history."
       meta={`Effective ${EFFECTIVE_DATE} · version ${METHODOLOGY_VERSION} · copy ${LEGAL_COPY_VERSION}`}
       sections={SECTIONS}
     >
@@ -186,15 +185,18 @@ export default function MethodologyPage() {
         across the ones it could, so the unresolved share lowers coverage rather than
         inflating a resolved weight.
       </p>
-      <p>
-        A fund that holds other registered funds is followed through them, up to three
-        hops, but only when that is worth publishing: the flattened vector replaces the
-        as-filed one when at least 5% of the wrapper&rsquo;s net assets arrives through
-        fund edges and the result fits in 6,000 rows. Below either bound — a target-date
-        fund with twelve sleeves, say — the page names the funds the wrapper holds and
-        claims no view inside them. A fund is never truncated to fit, because a shortened
-        vector would understate the weights it did publish without saying so.
-      </p>
+      <details>
+        <summary className="small muted">Technical detail</summary>
+        <p>
+          A fund that holds other registered funds is followed through them, up to three
+          hops, but only when that is worth publishing: the flattened vector replaces the
+          as-filed one when at least 5% of the wrapper&rsquo;s net assets arrives through
+          fund edges and the result fits in 6,000 rows. Below either bound — a target-date
+          fund with twelve sleeves, say — the page names the funds the wrapper holds and
+          claims no view inside them. A fund is never truncated to fit, because a
+          shortened vector would understate the weights it did publish without saying so.
+        </p>
+      </details>
 
       <p>
         The Data quality lens splits the whole portfolio into named companies, unmatched
@@ -262,25 +264,28 @@ export default function MethodologyPage() {
       <p>A low coverage figure is a limit of our matching, not a flaw in the fund.</p>
 
       <h3 id="identified">Identified, and attributed</h3>
-      <p>
-        A position can be known at two depths, and the site prints both numbers rather
-        than letting one stand for the other. It is <em>identified</em> when we know which
-        security it is: the filing carries a public identifier for the row, or it matches
-        a security we already hold. It is <em>attributed</em> when we know which company
-        or entity the position belongs to — the stricter test, and the one the coverage
-        figure above, the bands, and every metric computed from them measure.
-      </p>
-      <p>
-        The identified share is therefore always the larger of the two: a Treasury bill, a
-        repo, or a registered fund is a security with an identifier and no operating
-        company behind it, so it can be identified and never attributed. That is why the
-        two are labelled in words wherever they appear — a fund can honestly read
-        &ldquo;99.5% of weight identified&rdquo; beside &ldquo;88.6% attributed to
-        companies&rdquo;, and the second figure is the one the concentration numbers
-        depend on. Neither share is a claim about data quality, and neither promises a
-        level: they are the two shares the release measures, printed side by side so that
-        the identified one cannot be read as company coverage.
-      </p>
+      <details>
+        <summary className="small muted">Technical detail</summary>
+        <p>
+          A position can be known at two depths, and the site prints both numbers rather
+          than letting one stand for the other. It is <em>identified</em> when we know
+          which security it is: the filing carries a public identifier for the row, or it
+          matches a security we already hold. It is <em>attributed</em> when we know which
+          company or entity the position belongs to — the stricter test, and the one the
+          coverage figure above, the bands, and every metric computed from them measure.
+        </p>
+        <p>
+          The identified share is therefore always the larger of the two: a Treasury bill,
+          a repo, or a registered fund is a security with an identifier and no operating
+          company behind it, so it can be identified and never attributed. That is why the
+          two are labelled in words wherever they appear — a fund can honestly read
+          &ldquo;99.5% of weight identified&rdquo; beside &ldquo;88.6% attributed to
+          companies&rdquo;, and the second figure is the one the concentration numbers
+          depend on. Neither share is a claim about data quality, and neither promises a
+          level: they are the two shares the release measures, printed side by side so
+          that the identified one cannot be read as company coverage.
+        </p>
+      </details>
 
       <h2 id="dates">The three dates</h2>
       <p>
@@ -355,76 +360,82 @@ export default function MethodologyPage() {
         look-through exists, and the reason these two figures are not computed per fund
         and averaged.
       </p>
-      <p>
-        Four kinds of row are never a company and never enter the count: cash the reader
-        adds to the portfolio, a fund&rsquo;s own cash lines, money-market sweeps, and
-        derivatives. None of them has an issuer behind it, so counting one would credit
-        the mix with a holding that is not there. Unresolved fund holdings are excluded
-        for a different reason: a position that could not be matched to a company is never
-        treated as one company, because doing so would invent an identity and hide the
-        gap. It stays unmatched weight, and the coverage rule stated above says what that
-        does to the pair. A negative weight — a short — is excluded too, and the exclusion
-        is flagged beside the figures rather than applied in silence: a short is a real
-        exposure, and leaving it in the shares would let it shrink every other share and
-        flatter both counts.
-      </p>
-      <p>
-        The arithmetic starts from the shares. Let w_i be a company&rsquo;s merged weight
-        and <em>T</em> the sum of those weights — the company weight in the mix, with the
-        rows above already removed — so that s_i = w_i / T and the shares sum to 1. N is
-        the number of companies included, and it is the ceiling both counts approach.
-      </p>
-      <p className="mono">
-        Core = 1 / HHI, with HHI = Σ s_i² · Broad = exp(H), with H = −Σ s_i ln s_i over
-        s_i &gt; 0
-      </p>
-      <p>
-        The pair is bounded by construction: 1 ≤ Core ≤ Broad ≤ N, and all three are equal
-        only when every included weight is equal. Core cannot fall below one, because the
-        shares sum to one and their squares cannot exceed one; Broad cannot fall below
-        Core, because the exponential gives a long tail more weight than the squares do;
-        and N is the ceiling, which only an even spread across every company reaches. A
-        mix with one large position and a long tail of small ones therefore shows a low
-        Core, a higher Broad, and a wide gap between the two.
-      </p>
-      <p>
-        Coverage qualifies the pair exactly as it qualifies every other concentration
-        figure: <em>T</em> ÷ (<em>T</em> + unmatched weight), against the same bands. At
-        70% or more the pair prints plainly; from 60% to 70% it is labelled partial; below
-        60% both counts are withheld. The withheld case is not a zero and not an estimate:
-        a count computed over a minority of the money would describe that minority, and a
-        reader would have no way to see the difference. The unmatched weight in that
-        denominator is company-like money the release could not name; cash, sweeps and
-        derivatives are outside both terms, because they were never going to be a company.
-      </p>
-      <p>
-        Merging is also what keeps the pair honest about overlap. Treat each fund&rsquo;s
-        contribution as its own holding and a company held by three funds counts three
-        times: computed that way, both counts come out at or above the merged pair, and
-        the gap between the two answers is exactly what merging removes. The pair printed
-        is the merged one, because the mix is what a reader holds; a fund&rsquo;s own
-        count is a different question, and the site does not add the two together.
-      </p>
-      <p>
-        The unmatched weight is the one part of the mix the pair cannot count, and the
-        range that leaves belongs to the evidence layer rather than to the printed pair:
-        counted once, the unmatched weight is one more holding, and counted as the M equal
-        holdings those unresolved positions could be, it is M of them. Both ends are
-        computed over the resolved company weight plus the unmatched weight, so they
-        describe what the mix would look like if the unread money were as evenly spread as
-        each case assumes. Below 60% coverage the range is withheld along with the pair —
-        the same rule, applied to every evidence figure that depends on them — because all
-        of them rest on the same incomplete denominator.
-      </p>
-      <p>
-        One arithmetic rule is worth stating because it cannot be seen on screen: the
-        inputs are unrounded float64 throughout, the terms of each sum are added in
-        ascending order, and 0 · ln 0 is taken as 0. Rounded inputs, summed in the order a
-        reader typed their holdings, would let the same mix produce different figures on
-        two visits; adding the smallest term first makes the result independent of the
-        order the portfolio was entered, and a zero share contributes nothing rather than
-        a limit that is never used.
-      </p>
+      <details>
+        <summary className="small muted">Technical detail</summary>
+        <p>
+          Four kinds of row are never a company and never enter the count: cash the reader
+          adds to the portfolio, a fund&rsquo;s own cash lines, money-market sweeps, and
+          derivatives. None of them has an issuer behind it, so counting one would credit
+          the mix with a holding that is not there. Unresolved fund holdings are excluded
+          for a different reason: a position that could not be matched to a company is
+          never treated as one company, because doing so would invent an identity and hide
+          the gap. It stays unmatched weight, and the coverage rule stated above says what
+          that does to the pair. A negative weight — a short — is excluded too, and the
+          exclusion is flagged beside the figures rather than applied in silence: a short
+          is a real exposure, and leaving it in the shares would let it shrink every other
+          share and flatter both counts.
+        </p>
+        <p>
+          The arithmetic starts from the shares. Let w_i be a company&rsquo;s merged
+          weight and <em>T</em> the sum of those weights — the company weight in the mix,
+          with the rows above already removed — so that s_i = w_i / T and the shares sum
+          to 1. N is the number of companies included, and it is the ceiling both counts
+          approach.
+        </p>
+        <p className="mono">
+          Core = 1 / HHI, with HHI = Σ s_i² · Broad = exp(H), with H = −Σ s_i ln s_i over
+          s_i &gt; 0
+        </p>
+        <p>
+          The pair is bounded by construction: 1 ≤ Core ≤ Broad ≤ N, and all three are
+          equal only when every included weight is equal. Core cannot fall below one,
+          because the shares sum to one and their squares cannot exceed one; Broad cannot
+          fall below Core, because the exponential gives a long tail more weight than the
+          squares do; and N is the ceiling, which only an even spread across every company
+          reaches. A mix with one large position and a long tail of small ones therefore
+          shows a low Core, a higher Broad, and a wide gap between the two.
+        </p>
+        <p>
+          Coverage qualifies the pair exactly as it qualifies every other concentration
+          figure: <em>T</em> ÷ (<em>T</em> + unmatched weight), against the same bands. At
+          70% or more the pair prints plainly; from 60% to 70% it is labelled partial;
+          below 60% both counts are withheld. The withheld case is not a zero and not an
+          estimate: a count computed over a minority of the money would describe that
+          minority, and a reader would have no way to see the difference. The unmatched
+          weight in that denominator is company-like money the release could not name;
+          cash, sweeps and derivatives are outside both terms, because they were never
+          going to be a company.
+        </p>
+        <p>
+          Merging is also what keeps the pair honest about overlap. Treat each
+          fund&rsquo;s contribution as its own holding and a company held by three funds
+          counts three times: computed that way, both counts come out at or above the
+          merged pair, and the gap between the two answers is exactly what merging
+          removes. The pair printed is the merged one, because the mix is what a reader
+          holds; a fund&rsquo;s own count is a different question, and the site does not
+          add the two together.
+        </p>
+        <p>
+          The unmatched weight is the one part of the mix the pair cannot count, and the
+          range that leaves belongs to the evidence layer rather than to the printed pair:
+          counted once, the unmatched weight is one more holding, and counted as the M
+          equal holdings those unresolved positions could be, it is M of them. Both ends
+          are computed over the resolved company weight plus the unmatched weight, so they
+          describe what the mix would look like if the unread money were as evenly spread
+          as each case assumes. Below 60% coverage the range is withheld along with the
+          pair — the same rule, applied to every evidence figure that depends on them —
+          because all of them rest on the same incomplete denominator.
+        </p>
+        <p>
+          One arithmetic rule is worth stating because it cannot be seen on screen: the
+          inputs are unrounded float64 throughout, the terms of each sum are added in
+          ascending order, and 0 · ln 0 is taken as 0. Rounded inputs, summed in the order
+          a reader typed their holdings, would let the same mix produce different figures
+          on two visits; adding the smallest term first makes the result independent of
+          the order the portfolio was entered, and a zero share contributes nothing rather
+          than a limit that is never used.
+        </p>
+      </details>
       <p>
         The limits of the pair are part of its definition. It is a count of holdings, so
         it ignores how companies move together: two mixes with the same Core and Broad can
@@ -695,24 +706,27 @@ export default function MethodologyPage() {
         November 2026 release that minority is about 0.44% of gross weight, and it is why
         an emerging-markets fund can show a United States segment at all.
       </p>
-      <p>
-        The correction is a country-of-risk assignment for the companies where the
-        publisher&rsquo;s answer is well established and the weight is material, held in
-        an override table the operator can extend. The release publishes how much weight
-        the overrides moved, so what remains is a number rather than a claim.
-        GLEIF&rsquo;s headquarters address is not a substitute: it returns Bermuda for
-        Arch Capital and Dublin for Experian.
-      </p>
-      <p>
-        <strong>The European frontier is no longer developed ex-US.</strong> Under FTSE
-        this site placed nine European frontier markets — Bulgaria, Croatia, Cyprus,
-        Estonia, Latvia, Lithuania, Malta, Slovakia and Slovenia — in developed ex-US by a
-        rule of its own, because they are in the single market and the IMF calls them
-        advanced economies. Under MSCI the publisher&rsquo;s answer ships: four of them
-        are frontier, four have no MSCI market at all, and Bulgaria is standalone, and
-        every one of those folds into emerging. The FTSE view still places them in
-        developed ex-US, so the toggle shows the difference rather than hiding it.
-      </p>
+      <details>
+        <summary className="small muted">Technical detail</summary>
+        <p>
+          The correction is a country-of-risk assignment for the companies where the
+          publisher&rsquo;s answer is well established and the weight is material, held in
+          an override table the operator can extend. The release publishes how much weight
+          the overrides moved, so what remains is a number rather than a claim.
+          GLEIF&rsquo;s headquarters address is not a substitute: it returns Bermuda for
+          Arch Capital and Dublin for Experian.
+        </p>
+        <p>
+          <strong>The European frontier is no longer developed ex-US.</strong> Under FTSE
+          this site placed nine European frontier markets — Bulgaria, Croatia, Cyprus,
+          Estonia, Latvia, Lithuania, Malta, Slovakia and Slovenia — in developed ex-US by
+          a rule of its own, because they are in the single market and the IMF calls them
+          advanced economies. Under MSCI the publisher&rsquo;s answer ships: four of them
+          are frontier, four have no MSCI market at all, and Bulgaria is standalone, and
+          every one of those folds into emerging. The FTSE view still places them in
+          developed ex-US, so the toggle shows the difference rather than hiding it.
+        </p>
+      </details>
 
       <h3 id="country-decision">How a country is decided</h3>
       <p>
@@ -723,28 +737,32 @@ export default function MethodologyPage() {
         <em>holders</em>, so it fails for a company only one fund reports, and for a
         company whose holders genuinely disagree.
       </p>
-      <p>
-        Second, for a company the filings cannot place, its own record, asked in three
-        steps: the jurisdiction on its legal-entity identifier from GLEIF; failing that,
-        the state or country of incorporation on its EDGAR record; and failing that — the
-        summary field is blank for a foreign private issuer — the same field on the
-        company&rsquo;s own annual report cover page, which is where the company states
-        it. No answer ever overrides a country the filings agreed on, and a company no
-        record places gets no country rather than a guess. On the 5 November 2026 release
-        the filings alone placed 10,193 of 12,900 companies, GLEIF placed a further 1,611,
-        EDGAR 865 and the cover page 87, and 144 were left with no country at all.
-      </p>
-      <p>
-        All three sources are also asked about companies the vote did decide, and that
-        agreement is published beside the counts. On the same release, GLEIF agreed with
-        the published country on 5,962 of the 6,009 companies both answers covered
-        (99.22%), EDGAR on 336 of the 342 (98.25%), and the cover page on 333 of the 340
-        (97.94%). A build is refused if GLEIF falls below 97%, EDGAR below 95%, or the
-        cover page below 95%: the floors sit two to three points under the measured rates,
-        which leaves room for the exceptions already understood — a Cayman or Bermuda
-        holdco whose filing gives the listing venue, a dual-domiciled name — and none for
-        a wrong code table.
-      </p>
+      <details>
+        <summary className="small muted">Technical detail</summary>
+        <p>
+          Second, for a company the filings cannot place, its own record, asked in three
+          steps: the jurisdiction on its legal-entity identifier from GLEIF; failing that,
+          the state or country of incorporation on its EDGAR record; and failing that —
+          the summary field is blank for a foreign private issuer — the same field on the
+          company&rsquo;s own annual report cover page, which is where the company states
+          it. No answer ever overrides a country the filings agreed on, and a company no
+          record places gets no country rather than a guess. On the 5 November 2026
+          release the filings alone placed 10,193 of 12,900 companies, GLEIF placed a
+          further 1,611, EDGAR 865 and the cover page 87, and 144 were left with no
+          country at all.
+        </p>
+        <p>
+          All three sources are also asked about companies the vote did decide, and that
+          agreement is published beside the counts. On the same release, GLEIF agreed with
+          the published country on 5,962 of the 6,009 companies both answers covered
+          (99.22%), EDGAR on 336 of the 342 (98.25%), and the cover page on 333 of the 340
+          (97.94%). A build is refused if GLEIF falls below 97%, EDGAR below 95%, or the
+          cover page below 95%: the floors sit two to three points under the measured
+          rates, which leaves room for the exceptions already understood — a Cayman or
+          Bermuda holdco whose filing gives the listing venue, a dual-domiciled name — and
+          none for a wrong code table.
+        </p>
+      </details>
       <p>
         In the company directory, &lsquo;Held by&rsquo; counts the funds that report a
         company. It is not a measure of size or popularity. A blank domicile means there
@@ -763,19 +781,22 @@ export default function MethodologyPage() {
         55 of the 144 companies the vote refused, carrying 0.47% of the weight the bar
         draws; the rest have no plurality to place them by.
       </p>
-      <p>
-        A position that resolved to no company at all — a security the identity ladder
-        could not name — is placed by the country its own filing states for the position.
-        That is the only country evidence such a row has, and it is published on the row
-        itself rather than inferred from a name, a ticker or an identifier prefix. Cash
-        and derivative lines are never placed: they have no market.
-      </p>
-      <p>
-        So a row is marked, not blank, in exactly one case: a{" "}
-        <strong>dashed grey edge</strong> where no country could be established at all.
-        The two-letter code beside the company name is the same information in text, so
-        the colour is reinforcement and a monochrome print loses nothing.
-      </p>
+      <details>
+        <summary className="small muted">Technical detail</summary>
+        <p>
+          A position that resolved to no company at all — a security the identity ladder
+          could not name — is placed by the country its own filing states for the
+          position. That is the only country evidence such a row has, and it is published
+          on the row itself rather than inferred from a name, a ticker or an identifier
+          prefix. Cash and derivative lines are never placed: they have no market.
+        </p>
+        <p>
+          So a row is marked, not blank, in exactly one case: a{" "}
+          <strong>dashed grey edge</strong> where no country could be established at all.
+          The two-letter code beside the company name is the same information in text, so
+          the colour is reinforcement and a monochrome print loses nothing.
+        </p>
+      </details>
 
       <h2 id="size">Company size</h2>
       <p>

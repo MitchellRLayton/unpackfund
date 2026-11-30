@@ -25,10 +25,10 @@ Run from the repo root unless noted. `pnpm` here is `unpackfund/.local/bin/pnpm`
 
 Both are inlined by `next build`; changing either needs a rebuild.
 
-| Variable                   | Default                        | Meaning                                                                                                                                                                     |
-| -------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_DATA_BASE`    | `https://data.unpackfund.com`  | Origin for release objects. The R2 custom domain allows exactly `http://localhost:3000` as a browser origin, so **use `localhost`, not `127.0.0.1`**, when testing locally. |
-| `NEXT_PUBLIC_POINTER_PATH` | `staging/latest/manifest.json` | Which pointer file to read. The non-live default is deliberate: day 3 does not read `latest/`.                                                                              |
+| Variable                   | Default                       | Meaning                                                                                                                                                                     |
+| -------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_DATA_BASE`    | `https://data.unpackfund.com` | Origin for release objects. The R2 custom domain allows exactly `http://localhost:3000` as a browser origin, so **use `localhost`, not `127.0.0.1`**, when testing locally. |
+| `NEXT_PUBLIC_POINTER_PATH` | `latest/release.json`         | Which pointer file to read (`staging/latest/release.json` for preview builds).                                                                                              |
 
 ## How data is loaded
 
@@ -49,13 +49,13 @@ same aggregation as a fallback if the worker fails to load, and the live region 
 
 ## Layout
 
-| Path          | Contents                                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------- |
-| `app/`        | routes, layout, global stylesheet, static 404                                                     |
-| `components/` | `PortfolioBuilder`, `LedgerView`, `LedgerTable`, `FreshnessStrip`, `Notice`, `SiteNav`            |
-| `lib/`        | `types`, `format`, `fragment`, `aggregate`, `data`, `ledger-protocol`, the hooks, and their tests |
-| `workers/`    | the aggregation worker                                                                            |
-| `scripts/`    | the worker bundler                                                                                |
+| Path          | Contents                                                                                                                               |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `app/`        | routes, layout, global stylesheet, static 404                                                                                          |
+| `components/` | `shell/` (`TopBar`, `Sidebar`, `SearchPalette`), `workspace/`, `lenses/`, `compare/`, `directory/`, `company/`, `size/`, `TableScroll` |
+| `lib/`        | `types`, `format`, `fragment`, `aggregate`, `data`, `ledger-protocol`, the hooks, and their tests                                      |
+| `workers/`    | the aggregation worker                                                                                                                 |
+| `scripts/`    | the worker bundler                                                                                                                     |
 
 `lib/` is git-ignored by the stock Python `.gitignore` rule `lib/` unless that line has been removed — check
 `git check-ignore -v web/lib/types.ts` if a new file in `lib/` refuses to stage.

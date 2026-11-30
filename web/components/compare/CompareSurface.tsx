@@ -9,10 +9,11 @@ import { formatCount, formatDateLong, formatShare } from "@/lib/format";
 import { encodeComparison } from "@/lib/fragment";
 import { writeComparison } from "@/lib/fragment-store";
 import { tallyOf } from "@/lib/holdings";
-import { buildOverlap } from "@/lib/overlap";
+import { useOverlap } from "@/lib/use-overlap";
 import type { FundWeight } from "@/lib/types";
 import {
   useCatalogue,
+  useCompanySizes,
   useCountries,
   useFunds,
   useRelease,
@@ -24,6 +25,7 @@ import { InfoTip } from "@/components/feedback/InfoTip";
 import { useProvider } from "@/components/lenses/provider-preference";
 import { Term } from "@/components/prose/Term";
 import { useTopbarSlot } from "@/components/shell/use-topbar-slot";
+import { CompareSizeSplit } from "@/components/size/SizeSplitSection";
 
 import styles from "./compare.module.css";
 import { MarketSplitChart } from "./MarketSplitChart";
@@ -89,6 +91,10 @@ export function CompareSurface() {
     () => new Map(funds.map((fund) => [fund.ticker, fund] as const)),
     [funds],
   );
+  const asOfs = useMemo(
+    () => new Map(funds.map((fund) => [fund.ticker, fund.as_of] as const)),
+    [funds],
+  );
 
   const tallyA = useMemo(
     () =>
@@ -125,21 +131,32 @@ export function CompareSurface() {
     fundsB.length === comparison.b.length;
   const canCompare = loaded && bothSides && tallyA.complete && tallyB.complete;
 
-  const overlap = useMemo(() => {
-    if (!canCompare) return null;
-    // `buildOverlap` takes basis points keyed by ticker, which is the shape the
-    // ledger's own portfolio uses; the number it returns is printed unchanged.
-    const weights = (entries: FundWeight[]) =>
-      Object.fromEntries(entries.map((entry) => [entry.ticker, entry.weight_bp]));
-    return buildOverlap({
-      a: { funds: fundsA, weightsBp: weights(comparison.a) },
-      b: { funds: fundsB, weightsBp: weights(comparison.b) },
-    });
-  }, [canCompare, fundsA, fundsB, comparison.a, comparison.b]);
-
   const gap = useMemo(
     () => (canCompare ? coverageGap(fundsA, fundsB) : { suppressed: [], partial: [] }),
     [canCompare, fundsA, fundsB],
+  );
+
+  const sideA = useMemo(() => {
+    const weightsBp = Object.fromEntries(
+      comparison.a.map((entry) => [entry.ticker, entry.weight_bp]),
+    );
+    return { funds: fundsA, weightsBp };
+  }, [fundsA, comparison.a]);
+
+  const sideB = useMemo(() => {
+    const weightsBp = Object.fromEntries(
+      comparison.b.map((entry) => [entry.ticker, entry.weight_bp]),
+    );
+    return { funds: fundsB, weightsBp };
+  }, [fundsB, comparison.b]);
+
+  const {
+    overlap,
+    computing: overlapComputing,
+    error: overlapError,
+  } = useOverlap(canCompare && gap.suppressed.length === 0, sideA, sideB);
+  const sizesState = useCompanySizes(
+    canCompare && gap.suppressed.length === 0 ? descriptor : null,
   );
 
   const sources = useMemo(
@@ -283,6 +300,10 @@ export function CompareSurface() {
         </p>
       </div>
     );
+  } else if (overlapError) {
+    result = notice("The overlap could not be calculated.", overlapError);
+  } else if (overlapComputing) {
+    result = <p className="small muted">Comparing holdings…</p>;
   } else if (overlap) {
     result = (
       <div className="stack stack--tight">
@@ -351,6 +372,7 @@ export function CompareSurface() {
           tally={tallyA}
           names={names}
           coverage={coverage}
+          asOfs={asOfs}
           present={comparison.a.map((entry) => entry.ticker)}
           catalog={catalog}
           release={release}
@@ -371,6 +393,7 @@ export function CompareSurface() {
           tally={tallyB}
           names={names}
           coverage={coverage}
+          asOfs={asOfs}
           present={comparison.b.map((entry) => entry.ticker)}
           catalog={catalog}
           release={release}
@@ -429,6 +452,17 @@ export function CompareSurface() {
         ) : (
           <p className="small muted">Loading the company domiciles…</p>
         )
+      ) : null}
+
+      {overlap &&
+      gap.suppressed.length === 0 &&
+      sizesState.status === "ready" &&
+      sizesState.data ? (
+        <CompareSizeSplit
+          ledgerA={overlap.ledgerA}
+          ledgerB={overlap.ledgerB}
+          sizes={sizesState.data}
+        />
       ) : null}
 
       <p className="small">

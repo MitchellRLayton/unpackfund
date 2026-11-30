@@ -8,6 +8,7 @@
  * rendered.
  */
 
+import type { Overlap, OverlapSide } from "./overlap";
 import type { BenchmarkComparison, DirectHolding, FundDocument, Ledger } from "./types";
 
 export interface AggregateRequest {
@@ -50,3 +51,26 @@ export interface AggregateFailure {
 }
 
 export type AggregateResponse = AggregateSuccess | AggregateFailure;
+
+export interface OverlapRequest {
+  type: "overlap";
+  requestId: number;
+  a: OverlapSide;
+  b: OverlapSide;
+}
+
+export interface OverlapSuccess {
+  type: "overlap-result";
+  requestId: number;
+  overlap: Overlap;
+  durationMs: number;
+}
+
+export interface OverlapFailure {
+  type: "overlap-error";
+  requestId: number;
+  message: string;
+}
+
+export type WorkerRequest = AggregateRequest | OverlapRequest;
+export type WorkerResponse = AggregateResponse | OverlapSuccess | OverlapFailure;

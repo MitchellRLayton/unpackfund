@@ -57,8 +57,8 @@ import {
   formatWeightBp,
 } from "@/lib/format";
 import { useReorderList, type ReorderList } from "@/lib/use-reorder";
-import { rankFunds } from "@/lib/search";
-import { useCatalogue, useTickers } from "@/lib/use-release";
+import { rankFunds, rankStocks } from "@/lib/search";
+import { useCatalogue, useCompanyIndex, useTickers } from "@/lib/use-release";
 import type { EntryMode, EntryKind, FundDocument, PortfolioEntry } from "@/lib/types";
 import type { WorkspaceModel } from "@/lib/use-workspace";
 
@@ -106,7 +106,7 @@ interface Suggestion {
   id: string;
   label: string;
   detail: string;
-  kind: "cash" | "fund";
+  kind: "cash" | "fund" | "stock";
 }
 
 /**
@@ -406,6 +406,7 @@ export function HoldingsPane({
   // only for showing names while the visitor types.
   const [wantsSuggestions, setWantsSuggestions] = useState(false);
   const catalogue = useCatalogue(wantsSuggestions ? releaseData : null);
+  const companies = useCompanyIndex(wantsSuggestions ? releaseData : null);
 
   const [input, setInput] = useState("");
   const [active, setActive] = useState(-1);
@@ -465,11 +466,30 @@ export function HoldingsPane({
       catalogue.status === "ready" ? catalogue.data : null,
       6,
     );
-    for (const hit of funds) {
-      found.push({ id: hit.id, label: hit.label, detail: hit.detail, kind: "fund" });
+    const fundTickers = new Set(funds.map((hit) => hit.id));
+    const stocks = rankStocks(
+      query,
+      companies.status === "ready" ? companies.data : null,
+      6,
+    ).filter((hit) => !fundTickers.has(hit.id));
+
+    const merged = [
+      ...funds.map((hit) => ({ hit, kind: "fund" as const })),
+      ...stocks.map((hit) => ({ hit, kind: "stock" as const })),
+    ]
+      .sort(
+        (left, right) =>
+          right.hit.score - left.hit.score ||
+          (left.kind === right.kind ? 0 : left.kind === "fund" ? -1 : 1) ||
+          left.hit.label.localeCompare(right.hit.label),
+      )
+      .slice(0, 6);
+
+    for (const { hit, kind } of merged) {
+      found.push({ id: hit.id, label: hit.label, detail: hit.detail, kind });
     }
     return found;
-  }, [input, catalogue]);
+  }, [input, catalogue, companies]);
 
   const open = suggestions.length > 0 && input.trim().length > 0;
 
@@ -891,7 +911,11 @@ export function HoldingsPane({
                   <span className="suggest__ticker mono">{suggestion.label}</span>
                   <span className="suggest__name">{suggestion.detail}</span>
                   <span className="suggest__meta">
-                    {suggestion.kind === "cash" ? "cash" : "fund"}
+                    {suggestion.kind === "cash"
+                      ? "cash"
+                      : suggestion.kind === "stock"
+                        ? "stock"
+                        : "fund"}
                   </span>
                 </li>
               ))}

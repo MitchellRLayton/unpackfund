@@ -159,8 +159,7 @@ Four rules, because a scrollbar in the wrong place is easy to get wrong:
 - **It appears only when there is something to scroll to.** A table that fits draws no rail, and the rail is hidden in
   print, where the whole table is the artefact.
 
-The rail is applied to the `Your funds` table only. The other lenses' tables are unchanged; the component is generic so
-that a second table can adopt it without a second implementation.
+The rail started on the `Your funds` table and is now used across every React data table (`TableScroll`), keeping keyboard focus (`tabindex="0"`, `role="region"`) and narrow mobile overflow consistent without a duplicate native scrollbar.
 
 ## Tokens
 
@@ -365,14 +364,12 @@ line. The rules:
   worst case — because a grey that sat closer to the ochre would read as a third ochre.
 - **The classification is a convention, and the convention is named** (`web/lib/country-tier.ts`). The edge answers
   "developed or emerging?", which is a publisher's judgement rather than a fact: FTSE, MSCI, S&P DJI and the IMF
-  disagree about nine countries. This site follows the **FTSE Russell equity country classification as of 2026-11-02**,
-  because VTI, VT and VXUS are FTSE-indexed, so the label means what it means on the fund's own page — Korea and Poland
-  developed, Taiwan emerging, Greece developed since 21 September 2026, Peru frontier. The table is written for this
-  site to FTSE's published criteria and cross-checked against the IMF's October 2026 advanced list and MSCI's
-  classification; no FTSE document, table or data file is reproduced, nothing is fetched at build or run time, and the
-  divergences are recorded in the module rather than resolved silently. `lib/country-tier.test.ts` pins the published
-  counts (26 developed, 23 emerging), the disjointness, the nine disputed countries, and the offshore domiciles that
-  must stay `OTHER`.
+  disagree about nine countries. Since 5 November 2026 the default follows the **MSCI-aligned equity country classification**,
+  because most covered funds follow MSCI indexes (iShares, Avantis, DFA), with the **FTSE Russell** view (Vanguard funds)
+  available in one toggle (`provider-preference.ts`). No publisher table or data file is reproduced, nothing is fetched at build
+  or run time, and effective-dated transitions (such as Greece moving to developed in September 2026) and provider divergences
+  are recorded in `country-tier.ts` and pinned in `lib/country-tier.test.ts`. Note: ledger row tier edges currently use a
+  `4 px` channel (`globals.css`), tightened from the original `6 px` strip during polish.
 - **Where the codes come from.** The pipeline's `companies/countries.json`: each code is the `invCountry` of the
   company's holders' N-PORT filings decided by **value-weighted majority**, published only at ≥ 80% agreement. The
   browser does not aggregate, vote, or infer one — it looks the code up (`web/lib/aggregate.ts`), because the rule that
@@ -399,8 +396,8 @@ screen while the page scrolls under it. The rules that keep it from becoming dec
   nav overflows at 320 px. With the padding and `flex-wrap` the bar takes two rows on a narrow phone and holds one line
   above 400 px.
 - **One segment, one pill.** A section matches a path _segment_ (`/c` must not claim `/compare`), which the background
-  makes non-negotiable: two lit labels would say the visitor is in two places at once. `components/SiteNav.test.tsx`
-  holds it.
+  makes non-negotiable: two lit labels would say the visitor is in two places at once. `components/shell/nav.test.tsx`
+  holds it across `Sidebar` and `TopBar`.
 - **The skip link sits above the bar** (`z-index: 30` against the header's `20`), or the first Tab would land behind it.
 
 ## Allocation: 100% is a statement, not a clamp (operator's instruction, 2026-11-02)

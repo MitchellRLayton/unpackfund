@@ -152,9 +152,9 @@ export default function DesignPage() {
         <div className="panel">
           <div className="panel__body stack stack--tight">
             <p className="title" style={{ fontSize: "var(--text-40)" }}>
-              Newsreader, 40
+              Fraunces, 40
             </p>
-            <p className="title--sm">Newsreader, 28</p>
+            <p className="title--sm">Fraunces, 28</p>
             <p className="answer__sentence">
               You own 3,127 companies through 3 funds. Your ten largest are{" "}
               <strong>18.4%</strong> of the mix.

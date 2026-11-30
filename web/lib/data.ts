@@ -38,6 +38,7 @@ import {
   type CompanyShard,
   type CompanyShardDocument,
   type CompanyShardIndex,
+  type CompanySizes,
   type FundDocument,
   type FundIndexShard,
   type ReleaseDescriptor,
@@ -328,6 +329,7 @@ const companyShardCache = new Map<string, Promise<CompanyShardDocument>>();
  * immutable object, and a company drawer that opens twice must not fetch it twice.
  */
 const companyShardIndexCache = new Map<string, Promise<CompanyShardIndex>>();
+const companySizesCache = new Map<string, Promise<CompanySizes | null>>();
 
 async function loadShard(
   release: ReleaseDescriptor,
@@ -375,6 +377,7 @@ export function clearShardCache(): void {
   shardCache.clear();
   companyShardCache.clear();
   companyShardIndexCache.clear();
+  companySizesCache.clear();
 }
 
 export async function loadFund(
@@ -762,6 +765,78 @@ export async function loadCompanyCountries(
         ? contested
         : {},
   };
+}
+
+/**
+ * `companies/sizes.json`: zone-percentile size buckets per company.
+ *
+ * Optional by descriptor or presence (HTTP 404 returns `null` cleanly rather than
+ * failing the Markets lens or Compare page on older releases). Cached per release.
+ */
+export async function loadCompanySizes(
+  release: ReleaseDescriptor,
+  fetchImpl: FetchImpl = fetch,
+): Promise<CompanySizes | null> {
+  const key = release.as_of;
+  const cached = companySizesCache.get(key);
+  if (cached && fetchImpl === fetch) return cached;
+
+  const descriptor = release.objects.companies?.sizes;
+  const load = (async (): Promise<CompanySizes | null> => {
+    let document: CompanySizes;
+    if (descriptor) {
+      document = await loadDescribed<CompanySizes>(
+        release,
+        descriptor,
+        "company sizes",
+        fetchImpl,
+      );
+    } else {
+      const prefix = release.objects.companies?.prefix ?? "companies/";
+      const url = releaseUrl(release, `${prefix}sizes.json`);
+      let bytes: Uint8Array;
+      try {
+        bytes = await fetchBytes(url, "company sizes", fetchImpl);
+      } catch (error) {
+        if (
+          error instanceof DataError &&
+          error.kind === "status" &&
+          error.detail.includes("answered 404")
+        ) {
+          return null;
+        }
+        throw error;
+      }
+      document = parseJson(bytes, "company sizes") as CompanySizes;
+    }
+    if (
+      !document ||
+      document.kind !== "sizes" ||
+      document.schema_version !== 2 ||
+      document.as_of !== release.as_of ||
+      typeof document.caps !== "object" ||
+      document.caps === null ||
+      Array.isArray(document.caps)
+    ) {
+      throw new DataError(
+        "schema",
+        "The company size table is not the shape this app expects.",
+        `kind ${document?.kind ?? "missing"}, schema_version ${document?.schema_version ?? "missing"}, as_of ${document?.as_of ?? "missing"}.`,
+      );
+    }
+    return document;
+  })();
+
+  if (fetchImpl === fetch) {
+    companySizesCache.set(key, load);
+    try {
+      return await load;
+    } catch (error) {
+      companySizesCache.delete(key);
+      throw error;
+    }
+  }
+  return load;
 }
 
 /**

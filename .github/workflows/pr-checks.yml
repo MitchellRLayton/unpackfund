@@ -62,7 +62,7 @@ jobs:
     # The job name is the required-status-check context. Renaming it silently
     # un-requires the gate, so it is fixed: `checks`.
     name: checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -118,3 +118,19 @@ jobs:
       # the defect, while a failed export is the downstream symptom of one.
       - name: Build the static export
         run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @unpackfund/web exec playwright install --with-deps chromium
+
+      - name: Run accessibility audit against static export
+        env:
+          E2E_BASE_URL: http://localhost:3000
+        run: |
+          python3 -m http.server 3000 --directory web/out >/dev/null 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/ >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          pnpm --filter @unpackfund/web test:e2e

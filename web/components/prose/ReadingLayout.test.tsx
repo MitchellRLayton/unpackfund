@@ -219,10 +219,11 @@ describe("disclaimer", () => {
 
 describe("about", () => {
   it("keeps the age limit and the disclaimer route", () => {
-    const text = textOf(render(<AboutPage />));
+    const view = render(<AboutPage />);
+    const text = textOf(view);
     expect(text).toContain("60 to 150 days");
     expect(text).toContain("not a registered investment adviser");
-    expect(text).toContain("Disclaimer");
+    expect(view.container.querySelector('a[href^="/disclaimer"]')).not.toBeNull();
   });
 });
 
