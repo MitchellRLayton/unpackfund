@@ -198,6 +198,7 @@ def build(
     signed: Counter[str] = Counter()
     gross_notional = 0.0
     net_notional = 0.0
+    unplaced_notional = 0.0
     for row in candidates:
         reason = _reject_reason(row)
         synthetic = None if reason else _synthetic(row)
@@ -206,6 +207,12 @@ def build(
         if synthetic is None:
             result.unplaced += 1
             result.reasons[reason or NO_NOTIONAL] += 1
+            # A swap we could size but not name is stock exposure we cannot attribute. It stays
+            # out of the company rows, and it goes into the coverage denominator: leaving it out
+            # would report a fund as fully covered while three of its seven contracts count
+            # nowhere (China MAGS, 2026-06-30: 4 of 7 placed). Only a USD notional can be sized.
+            if reason in (LADDER_REFUSED, LEG_UNKNOWN, NO_REFERENCE):
+                unplaced_notional += row.notional_usd or 0.0
             continue
         company = company_of(synthetic)
         assert company is not None and synthetic.val_usd is not None
@@ -257,7 +264,8 @@ def build(
 
     rows.sort(key=lambda r: (-r.weight_bp, identifiers.public_name(r.name).upper()))
     attributed = sum(abs(r.weight_bp) for r in rows)
-    book = attributed + abs(unattributed_bp)
+    unplaced_bp = round(unplaced_notional / basis * BP_PER_UNIT)
+    book = attributed + abs(unattributed_bp) + unplaced_bp
     published = [
         FundHolding(
             company_id=r.company_id,
@@ -276,6 +284,10 @@ def build(
         "notional_placed_bp": round(net_notional / basis * BP_PER_UNIT),
         "collateral_bp": collateral_bp,
         "unattributed_bp": unattributed_bp,
+        # Gross notional of swaps that name one company but could not be placed (the ladder
+        # refused the reference, or the leg was not stated). Not in ``holdings``; counted in
+        # ``coverage_pct`` so the view never claims more than it explains.
+        "unplaced_notional_bp": unplaced_bp,
         "coverage_pct": round(100 * attributed / book, 1) if book > 0 else 0.0,
         "metrics": weights.metrics(published),
         "holdings": [

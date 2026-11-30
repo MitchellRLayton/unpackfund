@@ -1442,6 +1442,12 @@ def _swap_exposure_note(fund: dict) -> str:
             f"A further {pct(collateral)} is Treasury bills and cash that back the swaps, and "
             "is not shown as a holding."
         )
+    unplaced = int(block.get("unplaced_notional_bp") or 0)
+    if unplaced:
+        parts.append(
+            f"{_plural(int(block.get('swap_rows_unplaced') or 0), 'swap')} on companies this "
+            f"release cannot name (about {pct(unplaced)} of the fund) are not counted by company."
+        )
     return '<p class="answer__note">' + " ".join(parts) + "</p>"
 
 

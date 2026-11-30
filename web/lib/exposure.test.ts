@@ -67,6 +67,7 @@ function swapFund(withExposure: boolean): FundDocument {
             notional_placed_bp: 4000,
             collateral_bp: 9080,
             unattributed_bp: 0,
+            unplaced_notional_bp: 0,
             coverage_pct: 100,
             // 0.2² + 0.3² = 0.13; 1 / 0.13 = 7.692308; top-10 = 50.0
             metrics: { hhi: 0.13, hhi_pct2: 1300, effective_n: 7.692308, top10_pct: 50 },

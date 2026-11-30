@@ -151,6 +151,7 @@ def test_exposure_is_direct_plus_signed_notional_over_net_assets():
     assert block["notional_placed_bp"] == 4000  # (200k + 250k − 50k) / 1,000k
     assert block["collateral_bp"] == 9080  # the T-bills, not a holding
     assert block["unattributed_bp"] == 0
+    assert block["unplaced_notional_bp"] == 0
     assert block["coverage_pct"] == 100.0  # collateral is outside the coverage book
     metrics = block["metrics"]
     assert metrics["hhi"] == pytest.approx(0.13)  # 0.2² + 0.3²
@@ -200,6 +201,12 @@ def test_refusals_are_counted_by_reason_and_move_no_number():
     rows_by_ticker = {r["ticker"]: r["weight_bp"] for r in result.block["holdings"]}
     assert rows_by_ticker == {"GOOGL": 3000, "AAPL": 2000}
     assert result.block["swap_rows_unplaced"] == 3
+    # The two sized refusals (leg unknown 400,000 and ladder refused 400,000) are exposure we
+    # cannot name: 800,000 / 1,000,000 = 8,000 bp. The euro swap cannot be sized, so it is not
+    # counted. Coverage is 5,000 / (5,000 + 8,000) = 38.46 → 38.5, not the 100.0 a view that
+    # forgot them would claim.
+    assert result.block["unplaced_notional_bp"] == 8000
+    assert result.block["coverage_pct"] == 38.5
 
 
 def test_a_fund_with_no_placeable_swap_publishes_the_same_bytes():
@@ -291,6 +298,7 @@ def test_a_well_formed_exposure_block_passes_the_gate():
         (lambda b: b.update(method="other"), "exposure.method"),
         (lambda b: b.update(notional_placed_bp=9_999), "exposure.notional_placed_bp"),
         (lambda b: b.update(coverage_pct=42.0), "exposure.coverage_pct"),
+        (lambda b: b.update(unplaced_notional_bp=5000), "exposure.unplaced_notional_bp"),
         (lambda b: b["metrics"].update(hhi=0.5), "exposure.metrics"),
         (lambda b: b["holdings"].reverse(), "exposure.order"),
         (lambda b: b["holdings"].append(dict(b["holdings"][0])), "exposure.duplicate_company"),
@@ -431,3 +439,15 @@ def test_the_reverse_index_and_the_release_validator_use_the_exposure_view(tmp_p
     assert held["Apple Inc"]["TEST"] == 2000
     failures = validate.validate(release)
     assert failures == 0, capsys.readouterr().out
+
+
+def test_the_page_says_when_swaps_could_not_be_counted_by_company():
+    from pipeline import fund_pages
+
+    rows = _base_rows() + [_swap("UNKNOWN CO", 0, 400_000, ref=("Totally Unknown Co", "ZZZZ"))]
+    filing, _filed, result = _run(rows)
+    document = artifact.with_exposure(
+        fixtures.sample_document(filing, fixtures.sample_index()), result.block
+    )
+    html = fund_pages.render_page(document, issuer_funds=[])
+    assert "1 swap on companies this release cannot name (about 40.00% of the fund)" in html
