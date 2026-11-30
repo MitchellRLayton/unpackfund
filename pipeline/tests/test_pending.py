@@ -322,7 +322,46 @@ def test_a_symbol_that_could_not_be_read_is_retried_and_one_that_could_is_rememb
         pending._symbol_for("S000106451", "1", "n", refs={}, cache=cache, resolve_budget=[9])
         pending._symbol_for("S000109999", "1", "n", refs={}, cache=cache, resolve_budget=[9])
     assert calls == ["S000106451", "S000109999", "S000109999"]  # the success was not re-read
-    assert set(cache) == {"S000106451"}
+    assert cache["S000106451"]["symbol"] == "MAGP"
+    assert cache["S000109999"]["symbol"] is None  # remembered as tried, still retried
+
+
+def test_a_bounded_budget_reaches_a_fund_behind_a_wall_of_unreadable_covers(monkeypatch):
+    """2026-11-19 → 11-29: ~970 unreadable covers spent the 100-read budget nightly, in the
+    same order, and MAGP — readable since 11-19 — was never reached."""
+    walls = [f"S00000{n:04d}" for n in range(30)]
+    headers = [header(f"w-{sid}", "497", "2026-10-01", [(sid, "Wall Fund")]) for sid in walls]
+    headers.append(header("magp", "497", "2026-11-10", [("S000106451", "Roundhill MAGP")]))
+    series = pending.candidate_series(headers, window_start="2026-07-01")
+
+    def fake(series_id, cik, name):
+        return ("MAGP", "cover:x", "cover") if series_id == "S000106451" else (None, None, "no line")
+
+    monkeypatch.setattr(pending.discovery, "resolve_symbol", fake)
+    # A cache in which every wall series already failed once, and MAGP did too (the old
+    # cover rule could not read it): the old code re-read the head of the list forever.
+    cache = {sid: {"symbol": None, "note": "no line", "tried": "2026-11-20"} for sid in walls}
+    cache["S000106451"] = {"symbol": None, "note": "no line", "tried": "2026-11-20"}
+    found = None
+    for night in range(1, 5):
+        budget = [10]
+        for sid in pending.resolution_order(series, cache):
+            symbol, _ = pending._symbol_for(sid, "1", "n", refs={}, cache=cache,
+                                            resolve_budget=budget, today=f"2026-11-2{night}")
+            if symbol:
+                found = found or night
+    assert found is not None and found <= 4  # 31 failed series, 10 reads a night
+
+
+def test_a_never_tried_series_is_read_before_any_retry_and_newest_first():
+    headers = [
+        header("a", "497", "2026-10-01", [("S000000001", "Old")]),
+        header("b", "497", "2026-11-10", [("S000000002", "New")]),
+        header("c", "497", "2026-09-01", [("S000000003", "Failed")]),
+    ]
+    series = pending.candidate_series(headers, window_start="2026-07-01")
+    cache = {"S000000003": {"symbol": None, "tried": "2026-11-01"}}
+    assert pending.resolution_order(series, cache) == ["S000000002", "S000000001", "S000000003"]
 
 
 # --- a published page owns its ticker (the 2026-11-22 nightly failed on QRVLX) -------------

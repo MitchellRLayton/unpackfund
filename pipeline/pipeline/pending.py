@@ -425,25 +425,53 @@ def _symbol_for(
     refs: Mapping[str, universe.FundRef],
     cache: dict[str, dict],
     resolve_budget: list[int],
+    today: str = "",
 ) -> tuple[str | None, str]:
     """A series' ticker from the SEC fund ticker file, else its own cover."""
     ref = refs.get(series_id)
     if ref is not None:
         return ref.ticker, f"sec_ticker_file:{ref.resolved_by}"
     remembered = cache.get(series_id)
-    if remembered is not None:
-        return remembered.get("symbol"), remembered.get("source") or remembered.get("note") or ""
+    if remembered is not None and remembered.get("symbol"):
+        return remembered["symbol"], remembered.get("source") or remembered.get("note") or ""
     if resolve_budget[0] <= 0:
+        if remembered is not None:
+            return None, remembered.get("note") or "not resolved"
         return None, "resolution budget spent; retried next run"
     resolve_budget[0] -= 1
     symbol, source, note = discovery.resolve_symbol(series_id, cik, name)
-    # Only a success is remembered. A failure is retried on the next run, bounded by
-    # ``resolve_limit``: a fund this scan names is days old, and a cover the reader did not
-    # understand yesterday may be one a fixed rule reads today (MAGP stayed unnamed for a
-    # week behind a remembered failure until the cover rule learned its shape).
+    # A failure is retried on a later run: a fund this scan names is days old, and a cover
+    # the reader did not understand yesterday may be one a fixed rule reads today (MAGP
+    # stayed unnamed for a week behind a remembered failure until the cover rule learned its
+    # shape). It is remembered *with the day it was tried*, so ``resolution_order`` can put
+    # it behind every series never tried and rotate the budget through the rest — otherwise
+    # the same ~100 unreadable covers spend the whole budget every night, in the same order,
+    # and a fund later in that order is never read (MAGP again, 2026-11-19 → 11-29).
     if symbol:
         cache[series_id] = {"symbol": symbol, "source": source, "note": note}
+    else:
+        cache[series_id] = {"symbol": None, "note": note or "not resolved", "tried": today}
     return symbol, source or note
+
+
+def resolution_order(
+    series: Mapping[str, list[Header]], cache: Mapping[str, dict]
+) -> list[str]:
+    """The order a run spends its resolution budget in.
+
+    Never-tried series first, newest prospectus first (a fund this scan exists for is days
+    old); then series whose earlier read failed, the longest-untried first, so a bounded
+    budget visits every one in turn instead of re-reading the same head of the list.
+    """
+    def newest(series_id: str) -> str:
+        return series[series_id][-1].filed
+
+    untried = [sid for sid in series if sid not in cache]
+    failed = [sid for sid in series if sid in cache and not cache[sid].get("symbol")]
+    known = [sid for sid in series if sid in cache and cache[sid].get("symbol")]
+    untried.sort(key=lambda sid: (newest(sid), sid), reverse=True)
+    failed.sort(key=lambda sid: (cache[sid].get("tried") or "", sid))
+    return untried + failed + sorted(known)
 
 
 def run(
@@ -516,12 +544,14 @@ def run(
     symbol_cache = _load_symbols(root)
     budget = [max(0, resolve_limit)]
     symbols: dict[str, tuple[str | None, str]] = {}
-    for series_id, rows in survivors.items():
-        if has_nport.get(series_id, False) or (
-            series_id not in probe and series_id not in skip_absent
-        ):
-            continue
-        newest = rows[-1]
+    to_resolve = {
+        series_id: rows
+        for series_id, rows in survivors.items()
+        if not has_nport.get(series_id, False)
+        and (series_id in probe or series_id in skip_absent)
+    }
+    for series_id in resolution_order(to_resolve, symbol_cache):
+        newest = to_resolve[series_id][-1]
         symbols[series_id] = _symbol_for(
             series_id,
             newest.cik,
@@ -529,6 +559,7 @@ def run(
             refs=refs,
             cache=symbol_cache,
             resolve_budget=budget,
+            today=today.isoformat(),
         )
     _save_symbols(symbol_cache, root)
 
