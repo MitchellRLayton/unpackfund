@@ -1445,8 +1445,8 @@ def _swap_exposure_note(fund: dict) -> str:
     unplaced = int(block.get("unplaced_notional_bp") or 0)
     if unplaced:
         parts.append(
-            f"{_plural(int(block.get('swap_rows_unplaced') or 0), 'swap')} on companies this "
-            f"release cannot name (about {pct(unplaced)} of the fund) are not counted by company."
+            f"{_plural(int(block.get('swap_rows_unplaced') or 0), 'swap')} could not be counted "
+            f"by company; those whose size is stated come to about {pct(unplaced)} of the fund."
         )
     return '<p class="answer__note">' + " ".join(parts) + "</p>"
 

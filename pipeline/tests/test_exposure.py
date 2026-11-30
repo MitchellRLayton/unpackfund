@@ -450,4 +450,4 @@ def test_the_page_says_when_swaps_could_not_be_counted_by_company():
         fixtures.sample_document(filing, fixtures.sample_index()), result.block
     )
     html = fund_pages.render_page(document, issuer_funds=[])
-    assert "1 swap on companies this release cannot name (about 40.00% of the fund)" in html
+    assert "1 swap could not be counted by company; those whose size is stated come to about 40.00% of the fund" in html
