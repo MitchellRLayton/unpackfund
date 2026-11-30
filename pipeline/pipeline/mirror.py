@@ -286,6 +286,7 @@ def mirror(
     funds_dir = out / "funds"
     funds_dir.mkdir(exist_ok=True)
 
+    funds_meta = document.get("funds") or {}
     reused = 0
     pending: list[str] = []
     for ticker in tickers:
@@ -301,6 +302,15 @@ def mirror(
         if existing.get("ticker") != ticker:
             pending.append(ticker)
             continue
+        meta = funds_meta.get(ticker)
+        if isinstance(meta, dict):
+            want_as_of = meta.get("as_of")
+            want_filed_at = meta.get("filed_at")
+            if (want_as_of and existing.get("as_of") != want_as_of) or (
+                want_filed_at and existing.get("filed_at") != want_filed_at
+            ):
+                pending.append(ticker)
+                continue
         reused += 1
 
     total_bytes = 0

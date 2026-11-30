@@ -138,6 +138,8 @@ export type AnswerInput =
        * disagree about the same portfolio.
        */
       provider?: Provider;
+      /** Release stamp (`YYYY-MM-DD.N`) used for effective-dated market tiers. */
+      asOf?: string;
     };
 
 const text = (value: string): AnswerPart => ({ text: value });
@@ -249,6 +251,7 @@ export function marketSplit(
   ledger: Ledger,
   contested: Record<string, string>,
   provider: Provider,
+  asOf?: string,
 ): {
   us: number;
   dm: number;
@@ -264,10 +267,10 @@ export function marketSplit(
     else if (tier === "EM") em += weight;
   };
   for (const row of ledger.rows) {
-    add(tierOf(row.country ?? contested[row.company_id], { provider }), row.weight);
+    add(tierOf(row.country ?? contested[row.company_id], { provider, asOf }), row.weight);
   }
   for (const [code, weight] of Object.entries(ledger.unmapped.securities_by_country)) {
-    add(tierOf(code, { provider }), weight);
+    add(tierOf(code, { provider, asOf }), weight);
   }
   return { us, dm, em, placed: us + dm + em };
 }
@@ -278,6 +281,7 @@ function readySentences(
   funds: readonly FundDocument[],
   contested: Record<string, string>,
   provider: Provider,
+  asOf?: string,
 ): AnswerSentence[] {
   const sentences: AnswerSentence[] = [];
   const companyCount = ledger.rows.length;
@@ -382,7 +386,7 @@ function readySentences(
 
   // 3. The market split, only when the release placed at least one company — otherwise
   //    there is no split to describe, and a row of zeroes would read like a finding.
-  const split = marketSplit(ledger, contested, provider);
+  const split = marketSplit(ledger, contested, provider, asOf);
   if (split.placed > 0) {
     const unplaced = Math.max(0, 1 - split.placed);
     const parts: AnswerPart[] = [
@@ -521,6 +525,7 @@ function readyHighlights(
   funds: readonly FundDocument[],
   contested: Record<string, string>,
   provider: Provider,
+  asOf?: string,
 ): AnswerHighlight[] {
   const rows: AnswerHighlight[] = [];
   if (ledger.rows.length === 0) return rows;
@@ -530,7 +535,7 @@ function readyHighlights(
   if (topTen !== null) rows.push(topTen);
 
   // 2. The market split, on the same three-source cascade the sentence uses.
-  const split = marketSplit(ledger, contested, provider);
+  const split = marketSplit(ledger, contested, provider, asOf);
   if (split.placed > 0) {
     const unplaced = Math.max(0, 1 - split.placed);
     const parts: AnswerPart[] = [
@@ -760,9 +765,21 @@ export function buildAnswer(input: AnswerInput): Answer {
       const contested = input.contested ?? {};
       const provider = input.provider ?? DEFAULT_PROVIDER;
       return {
-        sentences: readySentences(input.ledger, input.funds, contested, provider),
+        sentences: readySentences(
+          input.ledger,
+          input.funds,
+          contested,
+          provider,
+          input.asOf,
+        ),
         note: readyNote(input.ledger),
-        highlights: readyHighlights(input.ledger, input.funds, contested, provider),
+        highlights: readyHighlights(
+          input.ledger,
+          input.funds,
+          contested,
+          provider,
+          input.asOf,
+        ),
       };
     }
   }

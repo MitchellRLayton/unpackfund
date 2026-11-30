@@ -130,8 +130,14 @@ def test_rows_without_value_are_dropped_not_zeroed(index):
 def test_stale_filing_warning(index):
     rows = [_holding("Apple Inc", 1_000.0)]
     stale = weights.build_vector(rows, index, 1_000.0, lag_days=weights.STALE_LAG_DAYS + 1)
-    fresh = weights.build_vector(rows, index, 1_000.0, lag_days=59)
+    aged = weights.build_vector(
+        rows, index, 1_000.0, lag_days=55, age_days=weights.STALE_AGE_DAYS + 1
+    )
+    fresh = weights.build_vector(
+        rows, index, 1_000.0, lag_days=59, age_days=weights.STALE_AGE_DAYS
+    )
     assert "stale_filing" in stale.warnings
+    assert "stale_filing" in aged.warnings
     assert "stale_filing" not in fresh.warnings
 
 

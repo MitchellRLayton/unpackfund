@@ -72,12 +72,12 @@ const MARKET_TIER_TIP =
 const OFFSHORE_TIER_TIP = "Offshore holding domicile, counted as US.";
 
 /**
- * The eleven offshore holding domiciles — where a company is registered, not where it
+ * The ten offshore holding domiciles — where a company is registered, not where it
  * operates. The rule and the set live in `classification/classification.json`
  * (`bucket_rules.shared`); this is only the display trigger for CN_OFFSHORE_TIER, so it
  * moves with that file and never decides a tier itself.
  */
-const OFFSHORE_HOLDCO = new Set("BM BS GG GI IM JE KY MC MH PA VG".split(" "));
+const OFFSHORE_HOLDCO = new Set("BM BS GG GI IM JE KY MC MH VG".split(" "));
 
 /** Below this a term is a rounding artefact, not a fact worth a clause. */
 const NEGLIGIBLE = 0.00005;
@@ -106,6 +106,7 @@ export function MarketsLens({ model }: LensProps) {
 
   const analysis = useMemo(() => {
     if (!ledger) return null;
+    const asOf = model.releaseAsOf ?? undefined;
     const split = marketSplit({
       rows: ledger.rows,
       countryOf,
@@ -115,6 +116,7 @@ export function MarketsLens({ model }: LensProps) {
       funds,
       weights: fundWeights,
       provider,
+      asOf,
     });
 
     const maxCountry = split.countries.reduce(
@@ -122,8 +124,8 @@ export function MarketsLens({ model }: LensProps) {
       0,
     );
 
-    return { split, maxCountry, moves: providerMoves(split.countries, provider) };
-  }, [ledger, countryOf, contested, funds, fundWeights, provider]);
+    return { split, maxCountry, moves: providerMoves(split.countries, provider, asOf) };
+  }, [ledger, countryOf, contested, funds, fundWeights, provider, model.releaseAsOf]);
 
   if (gate.kind === "blocked") {
     return <LensState title={gate.title} body={gate.body} />;

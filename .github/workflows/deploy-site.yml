@@ -71,9 +71,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # A workflow_run run starts on the default branch's workflow file, but the code
-          # it should publish is the commit the triggering run used.
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # On workflow_run (after promote), publish current main over the promoted data so
+          # a promotion never reverts newer app code. On push/dispatch, use github.sha.
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || github.sha }}
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 

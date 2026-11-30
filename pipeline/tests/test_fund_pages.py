@@ -570,8 +570,9 @@ def test_an_unlisted_domicile_is_placed_by_one_of_the_three_rules():
     assert fund_pages.tier_of("CH") == "DM"
     assert fund_pages.tier_of("TW") == "EM"
     # Offshore holding domiciles are the United States, because that is where they trade.
-    for code in ("BM", "KY", "VG", "GG", "JE", "IM", "PA", "MH", "BS", "GI", "MC"):
+    for code in ("BM", "KY", "VG", "GG", "JE", "IM", "MH", "BS", "GI", "MC"):
         assert fund_pages.tier_of(code) == "US"
+    assert fund_pages.tier_of("PA") == "EM"
     # A United States territory is the United States.
     assert fund_pages.tier_of("PR") == "US"
     # MSCI calls Korea, Poland and Greece emerging; FTSE calls them developed. The page
@@ -1861,3 +1862,12 @@ def test_fund_pages_security_hardening_escapes_and_blocks_traversal():
         ["us"],
     )
     assert "&lt;img src=x&gt;" in sentence and "&lt;script&gt;" in sentence
+
+
+def test_fund_pages_market_split_honours_release_as_of_transitions():
+    rows = [{"company_id": "c_gr", "asset_cat": "equity", "weight_bp": 100}]
+    countries = {"c_gr": "GR"}
+    before = fund_pages.market_split(rows, countries, as_of="2027-05-31.1")
+    after = fund_pages.market_split(rows, countries, as_of="2027-06-01.1")
+    assert [seg.key for seg in before.segments] == ["EM"]
+    assert [seg.key for seg in after.segments] == ["DM"]

@@ -165,6 +165,7 @@ export function Workspace() {
       funds: model.funds,
       contested: model.contested,
       provider,
+      asOf: model.releaseAsOf ?? undefined,
     });
   }, [
     hasEntries,
@@ -177,6 +178,7 @@ export function Workspace() {
     model.pendingFunds,
     model.funds,
     model.contested,
+    model.releaseAsOf,
     provider,
   ]);
 

@@ -270,7 +270,9 @@ export function CompaniesDirectory({
                       <tr
                         key={row.id}
                         data-tier={
-                          row.country ? tierOf(row.country, { provider }) : undefined
+                          row.country
+                            ? tierOf(row.country, { provider, asOf: release?.as_of })
+                            : undefined
                         }
                         data-country-missing={row.country ? undefined : "true"}
                       >

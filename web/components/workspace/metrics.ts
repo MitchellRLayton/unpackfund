@@ -156,7 +156,12 @@ export function buildMetrics(model: WorkspaceModel, provider: Provider): LensMet
   // so a reader had to know that the big number was the United States. Every tier is
   // now named, and "DM" matches "EM" — "dev" was the only abbreviation in the app that
   // did not.
-  const split = marketSplit(ledger, model.contested ?? {}, provider);
+  const split = marketSplit(
+    ledger,
+    model.contested ?? {},
+    provider,
+    model.releaseAsOf ?? undefined,
+  );
   if (split.placed > 0) {
     const us = formatPct1(split.us);
     const dm = formatPct1(split.dm);

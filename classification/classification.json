@@ -25,13 +25,12 @@
       "MC": "US",
       "MH": "US",
       "MP": "US",
-      "PA": "US",
       "PR": "US",
       "US": "US",
       "VG": "US",
       "VI": "US"
     },
-    "shared_note": "Puerto Rico, Guam, American Samoa, the Northern Mariana Islands and the United States Virgin Islands are United States territories, so a company registered in one of them is a United States company. The eleven offshore holding domiciles are where a company is registered, not where it operates: most of the weight in them is an American business listed in New York, which is why the default is the United States. The minority this gets wrong — Chinese operating businesses registered in Cayman — is corrected by pipeline/overrides/country_overrides.csv, not by this rule. Curaçao is deliberately absent: it is not in the set that shipped on 2026-11-05, and adding it would change the FTSE view.",
+    "shared_note": "Puerto Rico, Guam, American Samoa, the Northern Mariana Islands and the United States Virgin Islands are United States territories, so a company registered in one of them is a United States company. The ten offshore holding domiciles are where a company is registered, not where it operates: most of the weight in them is an American business listed in New York, which is why the default is the United States. The minority this gets wrong — Chinese operating businesses registered in Cayman — is corrected by pipeline/overrides/country_overrides.csv, not by this rule. Panama (PA) is classified by the provider's tier (Frontier → EM); Panama-registered US-headquartered issuers such as Carnival (c_0000815097) are placed in US by the override table. Curaçao is deliberately absent: it is not in the set that shipped on 2026-11-05, and adding it would change the FTSE view.",
     "by_provider": {
       "FTSE": {
         "BG": "DM",

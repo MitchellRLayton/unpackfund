@@ -1075,11 +1075,16 @@ def test_the_shipped_override_table_loads_and_is_well_formed():
     table = company_countries.load_overrides()
     assert table, "the shipped table is empty"
     for company_id, row in table.items():
-        assert company_id.startswith("c_"), company_id
+        assert company_id.startswith(("c_", "l_")), company_id
         assert company_countries.is_country_code(row["iso2"]), row
         assert row["reason"] in company_countries.OVERRIDE_REASONS, row
         assert row["source_url"].startswith("https://"), row
         assert row["note"], row
+    assert table["l_4ff5ba7d6c2fc696"]["iso2"] == "CN"
+    corrected, _stats = company_countries.apply_overrides(
+        {"l_4ff5ba7d6c2fc696": "KY"}, table
+    )
+    assert corrected["l_4ff5ba7d6c2fc696"] == "CN"
 
 
 def test_the_object_publishes_the_override_block_and_the_classification():

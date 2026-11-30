@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import random
 import time
 import urllib.error
 import urllib.parse
@@ -27,6 +28,11 @@ from .sigv4 import EMPTY_PAYLOAD_SHA256, sign
 
 JSON_CONTENT_TYPE = "application/json"
 XML_CONTENT_TYPE = "application/xml"
+
+#: Retries for authenticated S3 calls on R2/edge transient errors and socket timeouts.
+CLIENT_TRIES = 4
+CLIENT_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 520, 521, 522, 523, 524})
+CLIENT_BACKOFF_S = (0.5, 1.5, 4.0)
 
 #: S3's ceiling on one DeleteObjects request. 14,239 objects take 15 requests at
 #: this size instead of 14,239 — and a delete is free either way, so the only
@@ -170,26 +176,38 @@ class R2Client:
         # unaffected, so this only bites on `prefix` and `continuation-token`, where
         # it is a 403 `SignatureDoesNotMatch`. Measured against the real bucket
         # 2026-10-30: signing the decoded query lists all 57 pages.
-        request_headers = dict(headers or {})
-        request_headers.update(
-            sign(
-                method,
-                sign_url or url,
-                access_key_id=self.credentials.access_key_id,
-                secret_access_key=self.credentials.secret_access_key,
-                body=body,
-                headers=dict(signed_headers or {}),
+        for attempt in range(CLIENT_TRIES):
+            if attempt > 0:
+                delay = CLIENT_BACKOFF_S[min(attempt - 1, len(CLIENT_BACKOFF_S) - 1)]
+                time.sleep(delay * random.uniform(0.8, 1.2))
+            request_headers = dict(headers or {})
+            request_headers.update(
+                sign(
+                    method,
+                    sign_url or url,
+                    access_key_id=self.credentials.access_key_id,
+                    secret_access_key=self.credentials.secret_access_key,
+                    body=body,
+                    headers=dict(signed_headers or {}),
+                )
             )
-        )
-        request = urllib.request.Request(url, data=body if body else None, method=method, headers=request_headers)
-        try:
-            with self._opener(request, timeout=self.timeout) as response:
-                return response.status, lower_headers(response.headers), response.read()
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", "replace")
-            raise R2Error(method, error.code, detail, key) from error
-        except urllib.error.URLError as error:
-            raise R2Error(method, 0, f"transport error: {error.reason}", key) from error
+            request = urllib.request.Request(
+                url, data=body if body else None, method=method, headers=request_headers
+            )
+            try:
+                with self._opener(request, timeout=self.timeout) as response:
+                    return response.status, lower_headers(response.headers), response.read()
+            except urllib.error.HTTPError as error:
+                detail = error.read().decode("utf-8", "replace")
+                if error.code in CLIENT_RETRY_STATUSES and attempt < CLIENT_TRIES - 1:
+                    continue
+                raise R2Error(method, error.code, detail, key) from error
+            except (urllib.error.URLError, TimeoutError, OSError) as error:
+                if attempt < CLIENT_TRIES - 1:
+                    continue
+                reason = error.reason if isinstance(error, urllib.error.URLError) else repr(error)
+                raise R2Error(method, 0, f"transport error: {reason}", key) from error
+        raise R2Error(method, 0, "exhausted R2 retries", key)
 
     # -- verbs --------------------------------------------------------------
     def put(

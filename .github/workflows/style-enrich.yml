@@ -113,6 +113,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit the reviewed rows
+        id: commit
         if: steps.creds.outputs.ready == 'true'
         # Only these two paths are staged, so a secret cannot ride along, and the diff is
         # the review record: every row says which fund, which bucket, and how sure.
@@ -121,6 +122,7 @@ jobs:
           if git diff --quiet -- pipeline/overrides/style_jev.csv \
                                   pipeline/overrides/style_jev_refused.csv; then
             echo "no new rows today"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "unpackfund-bot"
@@ -134,13 +136,14 @@ jobs:
                      -m "Session: style-enrich" \
                      -m "Worktree: ci" \
                      -m "Agent: style-enrich.yml"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
       # `main` is protected: a direct push is refused (GH006, observed 2026-11-18), so the
       # job opens a pull request and turns on auto-merge. `pr-checks` is the required
       # check, so auto-merge lands the commit only once the same gate every human change
       # goes through has passed. Branch protection is not touched.
       - name: Open a pull request and enable auto-merge
-        if: steps.creds.outputs.ready == 'true'
+        if: steps.creds.outputs.ready == 'true' && steps.commit.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

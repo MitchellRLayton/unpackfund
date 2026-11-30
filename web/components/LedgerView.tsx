@@ -505,6 +505,7 @@ export function LedgerView() {
         rows={ledger.rows}
         limit={showAll ? undefined : LEDGER_PAGE}
         benchmark={ledger.benchmark}
+        releaseAsOf={releaseAsOf ?? undefined}
         onSelect={setSelected}
       />
 

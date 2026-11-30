@@ -456,7 +456,9 @@ class CompanyIndex:
     @classmethod
     def load(cls) -> "CompanyIndex":
         """Build the index from EDGAR's operating-company ticker file."""
-        return cls.from_document(sec.fetch_json(OPERATING_TICKERS_URL))
+        return cls.from_document(
+            sec.fetch_json(OPERATING_TICKERS_URL, max_age=sec.INDEX_MAX_AGE_S)
+        )
 
     @classmethod
     def from_document(cls, document: dict) -> "CompanyIndex":

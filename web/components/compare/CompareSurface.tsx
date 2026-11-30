@@ -153,11 +153,22 @@ export function CompareSurface() {
 
   const splits = useMemo(() => {
     if (!overlap || countries.status !== "ready") return null;
+    const asOf = descriptor?.as_of;
     return {
-      a: marketSplit(overlap.ledgerA.rows, countries.data?.companies ?? null, provider),
-      b: marketSplit(overlap.ledgerB.rows, countries.data?.companies ?? null, provider),
+      a: marketSplit(
+        overlap.ledgerA.rows,
+        countries.data?.companies ?? null,
+        provider,
+        asOf,
+      ),
+      b: marketSplit(
+        overlap.ledgerB.rows,
+        countries.data?.companies ?? null,
+        provider,
+        asOf,
+      ),
     };
-  }, [overlap, countries, provider]);
+  }, [overlap, countries, provider, descriptor?.as_of]);
 
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const copyLink = useCallback(async () => {

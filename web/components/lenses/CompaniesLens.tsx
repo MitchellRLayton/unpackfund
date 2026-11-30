@@ -534,7 +534,9 @@ export function CompaniesLens({ model }: LensProps) {
         ? ledger.rows
         : ledger.rows.filter((row) => {
             const code = (row.country ?? "").toLowerCase();
-            const tier = row.country ? tierOf(row.country, { provider }) : null;
+            const tier = row.country
+              ? tierOf(row.country, { provider, asOf: model.releaseAsOf ?? undefined })
+              : null;
             const tierWord = tier ? TIER_WORD[tier] : "no country";
             return (
               row.name.toLowerCase().includes(needle) ||
@@ -546,7 +548,7 @@ export function CompaniesLens({ model }: LensProps) {
     return sortBy(matching, effectiveSort, compare);
     // `effectiveSort` and `compare` are the sort's real inputs; `sort` alone would miss
     // the fallback and the selected style basis.
-  }, [ledger, query, effectiveSort, compare, provider]);
+  }, [ledger, query, effectiveSort, compare, provider, model.releaseAsOf]);
 
   // Active share against the selected benchmark, the same distance the style columns
   // print against the style benchmark: `½ Σ |yours − benchmark|` over the companies
@@ -913,7 +915,12 @@ export function CompaniesLens({ model }: LensProps) {
             <tbody>
               {current.rows.map((row, offset) => {
                 const tier =
-                  row.country === null ? null : tierOf(row.country, { provider });
+                  row.country === null
+                    ? null
+                    : tierOf(row.country, {
+                        provider,
+                        asOf: model.releaseAsOf ?? undefined,
+                      });
                 // The rank is the row's place in the whole sorted table, not on its page.
                 const rank = current.start + offset;
                 const delta = benchmarkDelta(row.weight, row.benchmark_weight);

@@ -110,13 +110,14 @@ export function optionalMembersEnabled(): boolean {
 export function regionMixOf(
   fund: FundDocument,
   countries: Record<string, string> | null,
+  asOf?: string,
 ): RegionMix {
   const mix: RegionMix = { us: 0, dm: 0, em: 0, unplaced: 0 };
   for (const holding of fund.holdings) {
     const weight = holding.weight_bp / FULL_BP;
     if (weight === 0) continue;
     const country = holding.company_id ? (countries?.[holding.company_id] ?? null) : null;
-    const tier = tierOf(country);
+    const tier = tierOf(country, { asOf });
     if (tier === "US") mix.us += weight;
     else if (tier === "DM") mix.dm += weight;
     else if (tier === "EM") mix.em += weight;
@@ -160,10 +161,10 @@ export function useStyleBenchmark(
       regionMix: (ticker) => {
         const fund = byTicker.get(ticker);
         // No document yet is "not known", not a failure: the gate re-runs when it lands.
-        return fund ? regionMixOf(fund, countries) : null;
+        return fund ? regionMixOf(fund, countries, release?.as_of) : null;
       },
     });
-  }, [enabled, ledger, fundWeights, funds, countries]);
+  }, [enabled, ledger, fundWeights, funds, countries, release?.as_of]);
 
   // Step 2: the members of every class the gate selected, and only those.
   const memberTickers = useMemo(() => {
