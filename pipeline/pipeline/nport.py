@@ -89,6 +89,25 @@ def _float(value: str | None) -> float | None:
 
 
 @dataclass(frozen=True)
+class SwapRef:
+    """The one instrument a swap row names, as filed (``descRefInstrmnt/otherRefInst``).
+
+    Identifiers are internal join keys exactly like ``Holding.cusip``/``isin``: none of
+    them reaches a published artifact. ``kind`` records which reference shape the filing
+    used so a consumer can refuse the shapes it does not understand instead of guessing:
+    ``single`` is one named issuer, ``index`` an index or basket, ``nested`` a derivative
+    on a derivative.
+    """
+
+    kind: str
+    name: str | None = None
+    title: str | None = None
+    ticker: str | None = None
+    isin: str | None = None
+    cusip: str | None = None
+
+
+@dataclass(frozen=True)
 class Holding:
     """One ``invstOrSec`` row, as filed.
 
@@ -124,6 +143,20 @@ class Holding:
     #: by LSEG, so like ``cusip``/``isin`` it is an internal lookup key only and never reaches a
     #: published artifact (owner approval 2026-11-24, internal lookups only).
     sedols: tuple[str, ...] = ()
+    #: Swap detail, all ``None`` for a row with no ``swapDeriv``. Trailing and defaulted so
+    #: every hand-built ``Holding`` keeps working. Nothing here is interpreted by the parser:
+    #: ``deriv_cat`` is the filed code (``SWP``), ``notional_usd`` is ``notionalAmt`` **in the
+    #: swap's own currency** (``notional_cur``), ``unrealized_usd`` is ``unrealizedAppr`` (the
+    #: contract's gain or loss so far, which is what ``valUSD`` is for a swap), and
+    #: ``swap_leg`` says which side of the contract carries the non-rate leg — ``receive`` when
+    #: the fund receives it, ``pay`` when it pays it, ``None`` when both or neither do. The
+    #: rule that turns these into exposure lives in ``exposure.py`` (ADR-0032).
+    deriv_cat: str | None = None
+    notional_usd: float | None = None
+    notional_cur: str | None = None
+    unrealized_usd: float | None = None
+    swap_ref: SwapRef | None = None
+    swap_leg: str | None = None
 
 
 @dataclass
@@ -202,6 +235,7 @@ def parse(xml: bytes) -> NportFiling:
                     is_derivative=_find(row, "derivativeInfo") is not None,
                     other_ids=_other_ids(identifiers),
                     sedols=_sedols(identifiers),
+                    **_swap_fields(row),
                 )
             )
 
@@ -283,6 +317,58 @@ def _sedols(identifiers: ET.Element | None) -> tuple[str, ...]:
         if len(value) == 7 and value.isalnum() and value not in values:
             values.append(value)
     return tuple(values)
+
+
+_REC_LEGS = ("fixedRecDesc", "floatingRecDesc", "otherRecDesc")
+_PMNT_LEGS = ("fixedPmntDesc", "floatingPmntDesc", "otherPmntDesc")
+
+
+def _swap_fields(row: ET.Element) -> dict:
+    """The swap detail of one row, or ``{}`` when the row carries no ``swapDeriv``.
+
+    Verified against the Roundhill MAGS filing (period 2026-06-30): the fund *receives* the
+    return of the named stock through ``otherRecDesc`` ("UNREALIZED GAIN/LOSS AND INCOME/EXPENSE
+    FROM UNDERLYING") and *pays* a floating rate through ``floatingPmntDesc``. A long exposure is
+    therefore the ``other`` leg on the receive side; a short is the ``other`` leg on the pay
+    side. The sign of ``valUSD`` says nothing about direction — Microsoft's swaps there are
+    losing money and still long — so it is never used for it.
+    """
+    swap = _find(row, "derivativeInfo", "swapDeriv")
+    if swap is None:
+        return {}
+    ref_node = _find(swap, "descRefInstrmnt")
+    ref: SwapRef | None = None
+    if ref_node is not None:
+        other = _find(ref_node, "otherRefInst")
+        if other is not None:
+            identifiers = _find(other, "identifiers")
+            ref = SwapRef(
+                kind="single",
+                name=_none_if_placeholder(_text(other, "issuerName")),
+                title=_none_if_placeholder(_text(other, "issueTitle")),
+                ticker=_none_if_placeholder(_attr_value(identifiers, "ticker")),
+                isin=_none_if_placeholder(_attr_value(identifiers, "isin")),
+                cusip=_none_if_placeholder(_attr_value(identifiers, "cusip")),
+            )
+        elif _find(ref_node, "indexBasketInfo") is not None:
+            ref = SwapRef(kind="index")
+        elif _find(ref_node, "nestedDerivInfo") is not None:
+            ref = SwapRef(kind="nested")
+    receives_other = _find(swap, "otherRecDesc") is not None
+    pays_other = _find(swap, "otherPmntDesc") is not None
+    leg: str | None = None
+    if receives_other and not pays_other:
+        leg = "receive"
+    elif pays_other and not receives_other:
+        leg = "pay"
+    return {
+        "deriv_cat": swap.get("derivCat") or None,
+        "notional_usd": _float(_text(swap, "notionalAmt")),
+        "notional_cur": _text(swap, "curCd"),
+        "unrealized_usd": _float(_text(swap, "unrealizedAppr")),
+        "swap_ref": ref,
+        "swap_leg": leg,
+    }
 
 
 def _holding_name(row: ET.Element) -> str:

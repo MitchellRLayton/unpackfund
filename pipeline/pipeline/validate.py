@@ -34,7 +34,7 @@ from . import benchmarks as benchmarks_mod
 from . import catalogue as catalogue_mod
 from . import classification_generated
 from . import company_countries as company_countries_mod
-from .artifact import LARGE_FUND_BYTES, MAX_FUND_BYTES, SCHEMA_VERSION
+from .artifact import LARGE_FUND_BYTES, MAX_FUND_BYTES, SCHEMA_VERSION, company_rows
 from .classify import CATEGORY_ORDER
 from .fund_lookthrough import MAX_DEPTH, RUNG_LEI, RUNG_SYMBOL, SLEEVE_MIXED
 from .fund_lookthrough import MIN_UNRESOLVED_WARNING_BP
@@ -84,6 +84,11 @@ WARNING_ENUM = {
     "fund_of_funds",
     "fund_of_funds_unresolved",
 }
+#: ADR-0032. The method name is owned by ``exposure``; the two bands are the validator's own,
+#: because a validator that imports its gate from the builder cannot disagree with it.
+EXPOSURE_METHOD = "single_name_swap_v1"
+EXPOSURE_MAX_GROSS_BP = 50_000  # 5x net assets of swap exposure
+EXPOSURE_DIRECT_TOLERANCE_BP = 3  # allocation rounding between the filed and exposure vectors
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RELEASE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d+)?$")
 #: A shards-only release must publish no more than this many files. The packed company
@@ -638,6 +643,109 @@ def _check_fund(document: dict, report: Report) -> None:
     _check_identified(document, report)
     _check_security_matched(document, report)
     _check_fund_of_funds(document, report)
+    _check_exposure(document, report)
+
+
+def _check_exposure(document: dict, report: Report) -> None:
+    """The ``exposure`` view (ADR-0032) is recomputed from itself, never trusted.
+
+    Absent is valid and is the overwhelming case: the block exists only for a fund whose
+    filing had a placeable single-name equity swap. Present, it must be internally exact,
+    because a derived weight is indistinguishable from a filed one once it is published.
+    """
+    block = document.get("exposure")
+    if block is None:
+        return
+    ticker = document.get("ticker", "?")
+    where = f"{ticker}.exposure"
+    if not isinstance(block, dict) or block.get("method") != EXPOSURE_METHOD:
+        report.fail(f"{where}.method", f"{(block or {}).get('method')!r}")
+        return
+    for field in ("swap_rows_placed", "swap_rows_unplaced", "notional_placed_bp", "collateral_bp", "unattributed_bp"):
+        if isinstance(block.get(field), bool) or not isinstance(block.get(field), int):
+            report.fail(f"{where}.{field}", f"{block.get(field)!r} is not an integer")
+            return
+    if block["swap_rows_placed"] < 1 or block["swap_rows_unplaced"] < 0:
+        report.fail(f"{where}.swap_rows", "a published view places at least one swap")
+        return
+    rows = block.get("holdings")
+    if not isinstance(rows, list) or not rows:
+        report.fail(f"{where}.holdings", "empty")
+        return
+    seen: set[str] = set()
+    for row in rows:
+        for field in ("company_id", "name", "weight_bp", "direct_bp", "swap_bp"):
+            if field not in row:
+                report.fail(f"{where}.holdings.fields", f"missing {field}")
+                return
+        if any(isinstance(row[f], bool) or not isinstance(row[f], int) for f in ("weight_bp", "direct_bp", "swap_bp")):
+            report.fail(f"{where}.holdings.weight_bp", f"{row['company_id']}: not integers")
+            return
+        if not COMPANY_ID_RE.match(str(row["company_id"])):
+            report.fail(f"{where}.holdings.company_id", str(row["company_id"]))
+        if row["company_id"] in seen:
+            report.fail(f"{where}.duplicate_company", str(row["company_id"]))
+        seen.add(row["company_id"])
+        if row["weight_bp"] != row["direct_bp"] + row["swap_bp"]:
+            report.fail(
+                f"{where}.sum",
+                f"{row['company_id']}: {row['weight_bp']} != {row['direct_bp']} + {row['swap_bp']}",
+            )
+        if is_licensed(row.get("name")) or is_licensed(row.get("ticker")):
+            report.fail(f"{where}.licensed_identifier", str(row["company_id"]))
+    order = [(-row["weight_bp"], row["name"].upper()) for row in rows]
+    if order != sorted(order):
+        report.fail(f"{where}.order", "not sorted by (-weight_bp, name)")
+
+    # The placed swaps' net notional is the sum of the swap parts, to the rounding of one
+    # basis point per company.
+    swap_total = sum(row["swap_bp"] for row in rows)
+    if abs(swap_total - block["notional_placed_bp"]) > len(rows):
+        report.fail(
+            f"{where}.notional_placed_bp",
+            f"swap parts sum to {swap_total} bp, block says {block['notional_placed_bp']}",
+        )
+    # A unit error in a notional shows up as an absurd gross; the builder withholds the view
+    # past this band, so a published one past it is a bug (or a hand edit).
+    gross = sum(abs(row["swap_bp"]) for row in rows)
+    if gross > EXPOSURE_MAX_GROSS_BP:
+        report.fail(f"{where}.gross", f"{gross} bp of swap exposure is over the band")
+
+    attributed = sum(abs(row["weight_bp"]) for row in rows)
+    book = attributed + abs(block["unattributed_bp"])
+    expected_coverage = round(100 * attributed / book, 1) if book > 0 else 0.0
+    coverage = block.get("coverage_pct")
+    if not isinstance(coverage, (int, float)) or abs(coverage - expected_coverage) > 0.05:
+        report.fail(f"{where}.coverage_pct", f"{coverage!r} != {expected_coverage!r}")
+
+    # Without a flatten the direct part is the filed row, to ≤3 bp of allocation rounding;
+    # a flattened wrapper's ``holdings`` is a composition, so there is nothing to compare.
+    if not document.get("lookthrough"):
+        filed = {
+            row["company_id"]: row["weight_bp"]
+            for row in document["holdings"]
+            if row.get("company_id")
+        }
+        for row in rows:
+            if abs(row["direct_bp"] - filed.get(row["company_id"], 0)) > EXPOSURE_DIRECT_TOLERANCE_BP:
+                report.fail(
+                    f"{where}.direct_bp",
+                    f"{row['company_id']}: {row['direct_bp']} vs filed {filed.get(row['company_id'], 0)}",
+                )
+
+    metrics = block.get("metrics") or {}
+    weights_fraction = sorted((row["weight_bp"] / 10_000 for row in rows if row["weight_bp"] > 0), reverse=True)
+    if weights_fraction:
+        hhi = sum(weight * weight for weight in weights_fraction)
+        if (
+            metrics.get("hhi") is None
+            or abs(metrics["hhi"] - hhi) > HHI_TOLERANCE
+            or abs(metrics.get("effective_n", 0) - 1 / hhi) > EFFECTIVE_N_TOLERANCE
+            or abs(metrics.get("top10_pct", 0) - sum(weights_fraction[:10]) * 100) > PERCENT_TOLERANCE
+        ):
+            report.fail(f"{where}.metrics", f"does not recompute from the rows: {metrics!r}")
+    elif any(value is not None for value in metrics.values()):
+        report.fail(f"{where}.metrics", "no positive weight but metrics are set")
 
 
 def _check_security_matched(document: dict, report: Report) -> None:
@@ -2370,7 +2478,7 @@ def _check_reverse_index(
     # the order funds happen to be read in; the check has to use the same rule.
     biggest: dict[str, tuple[int, str]] = {}
     for ticker, fund in by_ticker.items():
-        for holding in fund.get("holdings") or []:
+        for holding in company_rows(fund):
             company_id = holding.get("company_id")
             if not company_id or holding.get("weight_bp") == 0:
                 continue

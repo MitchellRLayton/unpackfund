@@ -403,6 +403,39 @@ export interface Holding {
   filed_country?: string;
 }
 
+/**
+ * One company's exposure through a fund that holds it partly by total return swap (ADR-0032).
+ * `weight_bp` is `direct_bp + swap_bp`, all integer basis points of the fund's NAV.
+ */
+export interface ExposureRow {
+  company_id: string;
+  name: string;
+  ticker: string | null;
+  weight_bp: number;
+  direct_bp: number;
+  swap_bp: number;
+}
+
+/**
+ * The exposure view of a fund. Present only when the filing had a placeable single-name
+ * equity swap, so absence is the overwhelming case and means "the filed vector is the
+ * answer". `collateral_bp` is the weight of Treasury bills, cash and cash-management funds
+ * the swaps sit on, shown as one line rather than as holdings; `coverage_pct` is measured
+ * without it.
+ */
+export interface FundExposure {
+  method: string;
+  swap_rows_placed: number;
+  swap_rows_unplaced: number;
+  /** Net placed notional in bp of NAV, signed (a short subtracts). */
+  notional_placed_bp: number;
+  collateral_bp: number;
+  unattributed_bp: number;
+  coverage_pct: number;
+  metrics: FundMetrics;
+  holdings: ExposureRow[];
+}
+
 export interface FundMetrics {
   hhi: number;
   hhi_pct2: number;
@@ -486,6 +519,15 @@ export interface FundDocument {
    * beside it.
    */
   lookthrough?: FundLookthrough;
+  /**
+   * The exposure view (ADR-0032): what the fund gives its holder once total return swaps on
+   * single companies are counted at their notional. When present, `loadFund` has already made
+   * it the fund's `holdings`, `coverage_pct`, `metrics` and `categories` (one selector, in
+   * `exposure.ts`), and keeps the rows as filed in `as_filed_holdings`.
+   */
+  exposure?: FundExposure;
+  /** Client-only: the rows exactly as filed, kept when `exposure` replaced `holdings`. */
+  as_filed_holdings?: Holding[];
 }
 
 /** What a prospectus says about a waiver, which decides what the headline figure means. */

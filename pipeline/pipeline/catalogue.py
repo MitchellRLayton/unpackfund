@@ -53,7 +53,7 @@ from typing import Any, Iterable, Sequence
 
 from . import benchmarks as benchmarks_mod
 from . import company_countries as company_countries_mod
-from .artifact import canonical_bytes, sha256_hex
+from .artifact import canonical_bytes, company_rows, sha256_hex
 
 #: Tickers that do not start with a letter share one shard.
 SHARD_OTHER = "_"
@@ -196,7 +196,7 @@ def company_objects(
     companies: dict[str, dict[str, Any]] = {}
     for document in documents:
         ticker = document["ticker"]
-        for row in document["holdings"]:
+        for row in company_rows(document):
             company_id = row.get("company_id")
             if not company_id:
                 continue

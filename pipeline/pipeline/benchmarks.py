@@ -29,7 +29,7 @@ from __future__ import annotations
 import json
 from typing import Any, Iterable
 
-from .artifact import sha256_hex
+from .artifact import company_rows, sha256_hex
 
 #: Bumped only for a breaking change to this object's shape.
 SCHEMA_VERSION = 1
@@ -57,7 +57,7 @@ def rollup(document: dict[str, Any]) -> dict[str, int]:
     company's rows. Sorted so the serialised bytes are stable.
     """
     totals: dict[str, int] = {}
-    for row in document.get("holdings") or []:
+    for row in company_rows(document):
         company_id = row.get("company_id")
         weight_bp = row.get("weight_bp") or 0
         if not company_id or not weight_bp:
