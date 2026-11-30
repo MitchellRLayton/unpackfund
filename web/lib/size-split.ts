@@ -28,7 +28,11 @@ export interface SizeSplit {
   rows: SizeBandRow[];
   /** Sum of positive company weights placed into a size band. */
   placed: number;
-  /** Remainder outside the size bands (unmapped, cash, shorts excluded, or no zone). */
+  /** Positive-weight companies in the ledger without a size band in `sizes.caps`. */
+  unsizedCompanies: number;
+  /** Remaining portfolio weight outside companies (cash, unmapped bonds/positions, shorts). */
+  otherUnplaced: number;
+  /** Total share not drawn in the 5-band bar (`1 - placed`). */
   unplaced: number;
   placedCount: number;
 }
@@ -36,7 +40,8 @@ export interface SizeSplit {
 /**
  * Sum resolved positive-weight ledger holdings across the five published size bands.
  *
- * Weights stay over the whole portfolio (never silently renormalised over placed weight).
+ * Weights stay over the whole portfolio (never silently renormalised over placed weight),
+ * and unplaced weight distinguishes unsized companies from cash/non-company exposure.
  */
 export function computeSizeSplit(
   ledger: Pick<Ledger, "rows">,
@@ -51,14 +56,17 @@ export function computeSizeSplit(
   };
 
   let placed = 0;
+  let unsizedCompanies = 0;
   let placedCount = 0;
 
   for (const row of ledger.rows) {
     if (row.weight <= 0) continue;
     const entry = sizes.caps[row.company_id];
-    if (!entry) continue;
-    const bucket = totals[entry.band];
-    if (!bucket) continue;
+    const bucket = entry ? totals[entry.band] : undefined;
+    if (!bucket) {
+      unsizedCompanies += row.weight;
+      continue;
+    }
     bucket.weight += row.weight;
     bucket.companies += 1;
     placed += row.weight;
@@ -75,6 +83,8 @@ export function computeSizeSplit(
   return {
     rows,
     placed,
+    unsizedCompanies,
+    otherUnplaced: Math.max(0, 1 - placed - unsizedCompanies),
     unplaced: Math.max(0, 1 - placed),
     placedCount,
   };

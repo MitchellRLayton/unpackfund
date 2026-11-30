@@ -103,5 +103,15 @@ describe("useOverlap", () => {
     });
     expect(result.current.computing).toBe(false);
     expect(result.current.overlap?.overlap).toBe(0.05);
+
+    // Revising a FundDocument instance's holdings without changing ticker, as_of, or weightsBp
+    // must immediately invalidate the previous answer rather than serving it as current.
+    const revisedA = {
+      funds: [fund("VTI", "c_0000320193", 300)],
+      weightsBp: { VTI: 10_000 },
+    };
+    rerender({ sideA: revisedA });
+    expect(result.current.computing).toBe(true);
+    expect(result.current.overlap).toBeNull();
   });
 });

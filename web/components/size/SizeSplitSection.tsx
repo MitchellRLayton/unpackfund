@@ -79,8 +79,12 @@ export function PortfolioSizeSplit({
 
       {split.unplaced > 0.0005 ? (
         <p className="small muted">
-          Not in the bar: {formatShare(split.unplaced)} (cash, untraced positions, shorts,
-          or companies outside a market zone).
+          Not in the bar: {formatShare(split.unplaced)}
+          {split.unsizedCompanies > 0.0005 && split.otherUnplaced > 0.0005
+            ? ` (${formatShare(split.unsizedCompanies)} companies without a size band; ${formatShare(split.otherUnplaced)} cash, untraced, or shorts excluded).`
+            : split.unsizedCompanies > 0.0005
+              ? " (companies without a size band)."
+              : " (cash, untraced positions, or shorts excluded)."}
         </p>
       ) : null}
 
@@ -182,9 +186,15 @@ export function CompareSizeSplit({
 
           {splitA.unplaced > 0.0005 || splitB.unplaced > 0.0005 ? (
             <p className="small muted">
-              Not in the bars: Mix A {formatShare(splitA.unplaced)}, Mix B{" "}
-              {formatShare(splitB.unplaced)} (not traced, shorts, or outside a market
-              zone).
+              Not in the bars: Mix A {formatShare(splitA.unplaced)} (
+              {splitA.unsizedCompanies > 0.0005
+                ? `${formatShare(splitA.unsizedCompanies)} unsized companies, ${formatShare(splitA.otherUnplaced)} non-company/untraced`
+                : "non-company or untraced"}
+              ), Mix B {formatShare(splitB.unplaced)} (
+              {splitB.unsizedCompanies > 0.0005
+                ? `${formatShare(splitB.unsizedCompanies)} unsized companies, ${formatShare(splitB.otherUnplaced)} non-company/untraced`
+                : "non-company or untraced"}
+              ).
             </p>
           ) : null}
 

@@ -13,6 +13,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { OverlapRequest, WorkerResponse } from "./ledger-protocol";
 import { buildOverlap, type Overlap, type OverlapSide } from "./overlap";
+import type { FundDocument } from "./types";
+
+const fundInstanceIds = new WeakMap<FundDocument, number>();
+let nextFundInstanceId = 1;
+
+function fundId(fund: FundDocument): number {
+  const existing = fundInstanceIds.get(fund);
+  if (existing !== undefined) return existing;
+  const assigned = nextFundInstanceId++;
+  fundInstanceIds.set(fund, assigned);
+  return assigned;
+}
 
 export interface OverlapResult {
   overlap: Overlap | null;
@@ -33,7 +45,7 @@ interface OverlapAnswer {
 function inputKey(sideA: OverlapSide, sideB: OverlapSide): string {
   const sideKey = (side: OverlapSide) =>
     [
-      side.funds.map((f) => `${f.ticker}:${f.as_of}`).join(","),
+      side.funds.map((f) => `${fundId(f)}:${f.ticker}:${f.as_of}`).join(","),
       Object.entries(side.weightsBp)
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([k, v]) => `${k}=${v}`)

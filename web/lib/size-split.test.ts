@@ -41,7 +41,8 @@ function row(companyId: string, weight: number): LedgerRow {
 }
 
 describe("computeSizeSplit", () => {
-  it("groups positive company weights across all five size bands and tracks unplaced share", () => {
+  it("groups positive company weights across all five size bands and separates unsized companies from cash/non-company remainder", () => {
+    // 0.80 in placed stocks, 0.12 in an unsized company, 0.08 net cash/other (incl. short offset)
     const split = computeSizeSplit(
       {
         rows: [
@@ -59,6 +60,8 @@ describe("computeSizeSplit", () => {
 
     expect(split.placedCount).toBe(5);
     expect(split.placed).toBeCloseTo(0.8, 6);
+    expect(split.unsizedCompanies).toBeCloseTo(0.12, 6);
+    expect(split.otherUnplaced).toBeCloseTo(0.08, 6);
     expect(split.unplaced).toBeCloseTo(0.2, 6);
 
     const byBand = new Map(split.rows.map((r) => [r.band, r]));
