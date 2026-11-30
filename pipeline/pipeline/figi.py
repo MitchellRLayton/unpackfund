@@ -216,25 +216,34 @@ def answers_from_payload(
     """Map one response (a list the same length as the jobs) to an answer per ISIN.
 
     A job with no ``data`` — OpenFIGI answered, it just does not name the ISIN — is
-    ``NO_MATCH``. Only the first record is read: one ISIN can list on several venues, and they
-    share a share-class FIGI. ``name`` and ``ticker`` are not read.
+    ``NO_MATCH``. When OpenFIGI returns multiple venue records, scans for the first accepted
+    equity share-class record and falls back to the first ``figi``-bearing record if none is
+    accepted. ``name`` and ``ticker`` are never read.
     """
     if not isinstance(payload, list) or len(payload) != len(isins):
         raise FigiError("malformed OpenFIGI response: length does not match the jobs")
     answers: dict[str, Answer] = {}
     for isin, entry in zip(isins, payload):
         records = entry.get("data") if isinstance(entry, dict) else None
-        first = records[0] if isinstance(records, list) and records and isinstance(records[0], dict) else None
-        if first is None or not first.get("figi"):
-            answers[isin] = Answer(status=STATUS_NO_MATCH, fetched_at=today)
-            continue
-        answers[isin] = Answer(
-            status=STATUS_OK,
-            fetched_at=today,
-            share_class_figi=first.get("shareClassFIGI"),
-            sector=first.get("marketSector"),
-            security_type2=first.get("securityType2"),
-        )
+        chosen: Answer | None = None
+        first_ok: Answer | None = None
+        if isinstance(records, list):
+            for item in records:
+                if not isinstance(item, dict) or not item.get("figi"):
+                    continue
+                candidate = Answer(
+                    status=STATUS_OK,
+                    fetched_at=today,
+                    share_class_figi=item.get("shareClassFIGI"),
+                    sector=item.get("marketSector"),
+                    security_type2=item.get("securityType2"),
+                )
+                if first_ok is None:
+                    first_ok = candidate
+                if candidate.accepted():
+                    chosen = candidate
+                    break
+        answers[isin] = chosen or first_ok or Answer(status=STATUS_NO_MATCH, fetched_at=today)
     return answers
 
 
