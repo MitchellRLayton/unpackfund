@@ -459,6 +459,8 @@ export interface FundExposure {
   notional_placed_bp: number;
   collateral_bp: number;
   unattributed_bp: number;
+  /** Gross notional of swaps on one company that could not be placed; counted in `coverage_pct`. */
+  unplaced_notional_bp: number;
   coverage_pct: number;
   metrics: FundMetrics;
   holdings: ExposureRow[];

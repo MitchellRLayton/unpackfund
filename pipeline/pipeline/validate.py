@@ -661,7 +661,14 @@ def _check_exposure(document: dict, report: Report) -> None:
     if not isinstance(block, dict) or block.get("method") != EXPOSURE_METHOD:
         report.fail(f"{where}.method", f"{(block or {}).get('method')!r}")
         return
-    for field in ("swap_rows_placed", "swap_rows_unplaced", "notional_placed_bp", "collateral_bp", "unattributed_bp"):
+    for field in (
+        "swap_rows_placed",
+        "swap_rows_unplaced",
+        "notional_placed_bp",
+        "collateral_bp",
+        "unattributed_bp",
+        "unplaced_notional_bp",
+    ):
         if isinstance(block.get(field), bool) or not isinstance(block.get(field), int):
             report.fail(f"{where}.{field}", f"{block.get(field)!r} is not an integer")
             return
@@ -712,7 +719,11 @@ def _check_exposure(document: dict, report: Report) -> None:
         report.fail(f"{where}.gross", f"{gross} bp of swap exposure is over the band")
 
     attributed = sum(abs(row["weight_bp"]) for row in rows)
-    book = attributed + abs(block["unattributed_bp"])
+    if block["unplaced_notional_bp"] < 0 or (
+        block["unplaced_notional_bp"] > 0 and block["swap_rows_unplaced"] < 1
+    ):
+        report.fail(f"{where}.unplaced_notional_bp", "sized unplaced notional with no unplaced swap")
+    book = attributed + abs(block["unattributed_bp"]) + block["unplaced_notional_bp"]
     expected_coverage = round(100 * attributed / book, 1) if book > 0 else 0.0
     coverage = block.get("coverage_pct")
     if not isinstance(coverage, (int, float)) or abs(coverage - expected_coverage) > 0.05:
