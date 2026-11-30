@@ -22,6 +22,7 @@ vi.mock("./SearchPalette", () => ({ SearchPalette: () => null }));
 
 const { Sidebar } = await import("./Sidebar");
 const { AppShell } = await import("./AppShell");
+const { SiteFooter } = await import("./SiteFooter");
 
 interface NavItemShape {
   label: string;
@@ -146,5 +147,15 @@ describe("the sidebar nav", () => {
     fireEvent.click(second.getByRole("button", { name: "Expand sidebar" }));
     expect(again.dataset.nav).toBeUndefined();
     expect(window.localStorage.getItem("unpackfund:nav")).toBe("expanded");
+  });
+
+  it("renders the compact footer with fallback legal links for icon-rail views", () => {
+    const { container } = render(<SiteFooter />);
+    const legalNav = container.querySelector('nav[aria-label="Legal and about"]');
+    expect(legalNav).toBeTruthy();
+    const hrefs = [...(legalNav?.querySelectorAll("a") ?? [])].map((link) =>
+      normalizeHref(link.getAttribute("href")),
+    );
+    expect(hrefs).toEqual(["/about", "/privacy", "/terms", "/disclaimer"]);
   });
 });

@@ -30,14 +30,7 @@
  * no `useEffect` copying one into the other.
  */
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { CompaniesLens } from "@/components/lenses/CompaniesLens";
@@ -45,6 +38,7 @@ import { FundsLens } from "@/components/lenses/FundsLens";
 import { MarketsLens } from "@/components/lenses/MarketsLens";
 import { OverlapLens } from "@/components/lenses/OverlapLens";
 import { QualityLens } from "@/components/lenses/QualityLens";
+import { useTopbarSlot } from "@/components/shell/use-topbar-slot";
 import type { WorkspaceModel } from "@/lib/use-workspace";
 import type { Lens } from "@/lib/view-fragment";
 
@@ -63,8 +57,6 @@ const DISABLED_NOTE_ID = "lens-disabled-note";
 
 /** The tooltip on a tab while the strip is inert (P-E-08). */
 const DISABLED_TIP = "Add a holding to open this lens";
-/** The slot the docked copy renders into, inside the top bar. */
-const TOPBAR_SLOT_ID = "topbar-slot";
 /** The two densities' ids. Only one is ever in the accessibility tree, and a test needs
  * a way to say which it is looking at without relying on document order. */
 const STRIP_ID = "lens-strip";
@@ -119,21 +111,6 @@ function useOverflow(ref: React.RefObject<HTMLElement | null>) {
   }, [ref]);
 
   return edges;
-}
-
-/**
- * The top bar's slot, read without a state update.
- *
- * The slot is in the document before this component mounts, so the client's first render
- * can find it; the server has no document and renders no portal. `useSyncExternalStore`
- * is the API for exactly that difference — a `useState` set from an effect would be a
- * second render for a value that never changes.
- */
-function useTopbarSlot(): HTMLElement | null {
-  const subscribe = useCallback(() => () => {}, []);
-  const getSnapshot = useCallback(() => document.getElementById(TOPBAR_SLOT_ID), []);
-  const getServerSnapshot = useCallback(() => null, []);
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
 
 export function LensTabs({
@@ -260,9 +237,6 @@ export function LensTabs({
     };
   };
 
-  const nameOf = (metric: LensMetric | undefined, fallback: string): string =>
-    metric?.sentence ?? fallback;
-
   const fade = (edges: { left: boolean; right: boolean }): string | undefined => {
     if (edges.left && edges.right) return "both";
     if (edges.right) return "right";
@@ -302,7 +276,6 @@ export function LensTabs({
                     className={styles.dockTab}
                     aria-selected={selected}
                     aria-controls={PANEL_ID}
-                    aria-label={nameOf(metric, tab.label)}
                     tabIndex={selected ? 0 : -1}
                     disabled={disabled}
                     onClick={() => selectDocked(tab.id)}
@@ -311,6 +284,7 @@ export function LensTabs({
                     {tab.label}
                     {selected && (metric?.dockValue ?? metric?.value) ? (
                       <span className={styles.dockValue}>
+                        {" "}
                         {metric?.dockValue ?? metric?.value}
                       </span>
                     ) : null}
@@ -392,7 +366,6 @@ export function LensTabs({
                 className={styles.stripTab}
                 aria-selected={selected}
                 aria-controls={PANEL_ID}
-                aria-label={nameOf(metric, tab.label)}
                 tabIndex={selected ? 0 : -1}
                 disabled={disabled}
                 onClick={() => model.setLens(tab.id)}
@@ -419,6 +392,9 @@ export function LensTabs({
                     />
                   ) : null}
                   {tab.label}
+                  {metric?.dot ? (
+                    <span className="visually-hidden"> ({metric.dot.text})</span>
+                  ) : null}
                 </span>
                 <span className={styles.stripValue}>
                   {metric?.bar ? (

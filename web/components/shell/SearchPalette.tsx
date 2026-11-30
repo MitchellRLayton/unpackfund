@@ -29,18 +29,23 @@ export function SearchPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   const router = useRouter();
 
   // Reuse the release already loaded by the route when present; only fetch the pointer
   // on static pages if the visitor actually opens search.
   const knownRelease = useKnownRelease();
-  const fetchedRelease = useRelease(open && knownRelease === null);
+  const fetchedRelease = useRelease(open && knownRelease === null, attempt);
   const releaseData =
     knownRelease ?? (fetchedRelease.status === "ready" ? fetchedRelease.data : null);
   // Both are `null` until the dialog opens, which is what keeps them off the
   // critical path of every other page.
-  const catalogue = useCatalogue(open ? releaseData : null);
-  const companies = useCompanyIndex(open ? releaseData : null);
+  const catalogue = useCatalogue(open ? releaseData : null, attempt);
+  const companies = useCompanyIndex(open ? releaseData : null, attempt);
+  const error =
+    (knownRelease === null ? fetchedRelease.error : null) ??
+    catalogue.error ??
+    companies.error;
 
   const hits = useMemo(
     () =>
@@ -133,6 +138,13 @@ export function SearchPalette() {
             ref={inputRef}
             className="search-input"
             type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={hits.length > 0}
+            aria-controls="site-search-results"
+            aria-activedescendant={
+              hits.length > 0 && hits[active] ? `site-search-opt-${active}` : undefined
+            }
             autoComplete="off"
             spellCheck={false}
             placeholder="Ticker, fund name, issuer, or company"
@@ -146,8 +158,24 @@ export function SearchPalette() {
             }}
             onKeyDown={onInputKeyDown}
           />
-          <div className="search-results" role="listbox" aria-label="Results">
-            {query.trim().length === 0 ? (
+          <div
+            id="site-search-results"
+            className="search-results"
+            role="listbox"
+            aria-label="Results"
+          >
+            {open && error && hits.length === 0 ? (
+              <div className="search-error" role="alert">
+                <p>{error.message}</p>
+                <button
+                  type="button"
+                  className="btn btn--quiet btn--sm"
+                  onClick={() => setAttempt((n) => n + 1)}
+                >
+                  Try again
+                </button>
+              </div>
+            ) : query.trim().length === 0 ? (
               <p className="search-hint">
                 Type a ticker like <span className="mono">VTI</span>, a fund name, an
                 issuer, or a company.
@@ -163,6 +191,7 @@ export function SearchPalette() {
               hits.map((hit, index) => (
                 <button
                   key={`${hit.kind}:${hit.id}`}
+                  id={`site-search-opt-${index}`}
                   type="button"
                   role="option"
                   aria-selected={index === active}

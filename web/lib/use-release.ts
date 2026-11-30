@@ -99,32 +99,35 @@ export function useKnownRelease(): ReleaseDescriptor | null {
   return useSyncExternalStore(subscribeKnown, getKnown, getKnownServer);
 }
 
-export function useRelease(enabled = true): LoadState<ReleaseDescriptor> {
-  const [state, setState] = useState<LoadState<ReleaseDescriptor>>({
-    status: "loading",
-    data: null,
-    error: null,
-  });
+export function useRelease(enabled = true, attempt = 0): LoadState<ReleaseDescriptor> {
+  const key = enabled ? String(attempt) : null;
+  const [answer, setAnswer] = useState<{
+    key: string;
+    state: LoadState<ReleaseDescriptor>;
+  } | null>(null);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !key) return;
     let cancelled = false;
     loadRelease()
       .then((release) => {
         if (cancelled) return;
         publishRelease(release);
-        setState({ status: "ready", data: release, error: null });
+        setAnswer({ key, state: { status: "ready", data: release, error: null } });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setState({ status: "error", data: null, error: toError(error) });
+        setAnswer({ key, state: { status: "error", data: null, error: toError(error) } });
       });
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [enabled, key]);
 
-  return state;
+  if (!key || answer?.key !== key) {
+    return { status: "loading", data: null, error: null };
+  }
+  return answer.state;
 }
 
 /**
@@ -133,31 +136,37 @@ export function useRelease(enabled = true): LoadState<ReleaseDescriptor> {
  * 22.9 KB gzipped for 8,531 funds, and only the builder needs it: a ledger for a
  * portfolio the visitor already has does not care what else the release publishes.
  */
-export function useTickers(release: ReleaseDescriptor | null): LoadState<string[]> {
-  const [state, setState] = useState<LoadState<string[]>>({
-    status: "loading",
-    data: null,
-    error: null,
-  });
+export function useTickers(
+  release: ReleaseDescriptor | null,
+  attempt = 0,
+): LoadState<string[]> {
+  const key = release ? `${release.as_of}:${attempt}` : null;
+  const [answer, setAnswer] = useState<{
+    key: string;
+    state: LoadState<string[]>;
+  } | null>(null);
 
   useEffect(() => {
-    if (!release) return;
+    if (!release || !key) return;
     let cancelled = false;
     loadTickers(release)
       .then((tickers) => {
         if (cancelled) return;
-        setState({ status: "ready", data: tickers, error: null });
+        setAnswer({ key, state: { status: "ready", data: tickers, error: null } });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setState({ status: "error", data: null, error: toError(error) });
+        setAnswer({ key, state: { status: "error", data: null, error: toError(error) } });
       });
     return () => {
       cancelled = true;
     };
-  }, [release]);
+  }, [release, key]);
 
-  return state;
+  if (!key || answer?.key !== key) {
+    return { status: "loading", data: null, error: null };
+  }
+  return answer.state;
 }
 
 export interface FundsState {
@@ -211,12 +220,14 @@ async function loadWithRetry(
 export function useFunds(
   manifest: ReleaseDescriptor | null,
   tickers: string[],
+  attempt = 0,
 ): FundsState {
   const [loaded, setLoaded] = useState<Record<string, FundDocument>>({});
-  // Keyed by the ticker list: a failure belongs to the portfolio that asked for
-  // it and must not survive into a different one.
+  // Keyed by the ticker list + attempt: a failure belongs to the portfolio and attempt
+  // that asked for it and clears cleanly when retrying.
   const [failure, setFailure] = useState<{
     key: string;
+    attempt: number;
     message: string;
     detail: string;
   } | null>(null);
@@ -240,10 +251,10 @@ export function useFunds(
         })
         .catch((problem: unknown) => {
           inflight.current.delete(ticker);
-          setFailure({ key, ...toError(problem) });
+          setFailure({ key, attempt, ...toError(problem) });
         });
     }
-  }, [manifest, key]);
+  }, [manifest, key, attempt]);
 
   const funds = useMemo(
     () =>
@@ -262,7 +273,7 @@ export function useFunds(
     funds,
     pending,
     error:
-      failure && failure.key === key
+      failure && failure.key === key && failure.attempt === attempt
         ? { message: failure.message, detail: failure.detail }
         : null,
   };
@@ -274,31 +285,37 @@ export function useFunds(
  * 8,531 names are 470 KB raw; a visitor reading their ledger does not need them,
  * so only the search surfaces ask for this and nothing waits on it.
  */
-export function useCatalogue(release: ReleaseDescriptor | null): LoadState<Catalogue> {
-  const [state, setState] = useState<LoadState<Catalogue>>({
-    status: "loading",
-    data: null,
-    error: null,
-  });
+export function useCatalogue(
+  release: ReleaseDescriptor | null,
+  attempt = 0,
+): LoadState<Catalogue> {
+  const key = release ? `${release.as_of}:${attempt}` : null;
+  const [answer, setAnswer] = useState<{
+    key: string;
+    state: LoadState<Catalogue>;
+  } | null>(null);
 
   useEffect(() => {
-    if (!release) return;
+    if (!release || !key) return;
     let cancelled = false;
     loadCatalogue(release)
       .then((catalogue) => {
         if (cancelled) return;
-        setState({ status: "ready", data: catalogue, error: null });
+        setAnswer({ key, state: { status: "ready", data: catalogue, error: null } });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setState({ status: "error", data: null, error: toError(error) });
+        setAnswer({ key, state: { status: "error", data: null, error: toError(error) } });
       });
     return () => {
       cancelled = true;
     };
-  }, [release]);
+  }, [release, key]);
 
-  return state;
+  if (!key || answer?.key !== key) {
+    return { status: "loading", data: null, error: null };
+  }
+  return answer.state;
 }
 
 /** The company search index: every company in the release, by name and ticker. */
@@ -360,60 +377,68 @@ export function useBenchmark(
  */
 export function useCountries(
   release: ReleaseDescriptor | null,
+  attempt = 0,
 ): LoadState<CompanyCountryMaps> {
-  const [state, setState] = useState<LoadState<CompanyCountryMaps>>({
-    status: "loading",
-    data: null,
-    error: null,
-  });
+  const key = release ? `${release.as_of}:${attempt}` : null;
+  const [answer, setAnswer] = useState<{
+    key: string;
+    state: LoadState<CompanyCountryMaps>;
+  } | null>(null);
 
   useEffect(() => {
-    if (!release) return;
+    if (!release || !key) return;
     let cancelled = false;
     loadCompanyCountries(release)
       .then((countries) => {
         if (cancelled) return;
-        setState({ status: "ready", data: countries, error: null });
+        setAnswer({ key, state: { status: "ready", data: countries, error: null } });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setState({ status: "error", data: null, error: toError(error) });
+        setAnswer({ key, state: { status: "error", data: null, error: toError(error) } });
       });
     return () => {
       cancelled = true;
     };
-  }, [release]);
+  }, [release, key]);
 
-  return state;
+  if (!key || answer?.key !== key) {
+    return { status: "loading", data: null, error: null };
+  }
+  return answer.state;
 }
 
 export function useCompanyIndex(
   release: ReleaseDescriptor | null,
+  attempt = 0,
 ): LoadState<CompanyIndex> {
-  const [state, setState] = useState<LoadState<CompanyIndex>>({
-    status: "loading",
-    data: null,
-    error: null,
-  });
+  const key = release ? `${release.as_of}:${attempt}` : null;
+  const [answer, setAnswer] = useState<{
+    key: string;
+    state: LoadState<CompanyIndex>;
+  } | null>(null);
 
   useEffect(() => {
-    if (!release) return;
+    if (!release || !key) return;
     let cancelled = false;
     loadCompanyIndex(release)
       .then((index) => {
         if (cancelled) return;
-        setState({ status: "ready", data: index, error: null });
+        setAnswer({ key, state: { status: "ready", data: index, error: null } });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setState({ status: "error", data: null, error: toError(error) });
+        setAnswer({ key, state: { status: "error", data: null, error: toError(error) } });
       });
     return () => {
       cancelled = true;
     };
-  }, [release]);
+  }, [release, key]);
 
-  return state;
+  if (!key || answer?.key !== key) {
+    return { status: "loading", data: null, error: null };
+  }
+  return answer.state;
 }
 
 /**

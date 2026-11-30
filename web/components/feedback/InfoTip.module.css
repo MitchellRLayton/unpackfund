@@ -12,17 +12,17 @@
   vertical-align: baseline;
 }
 
+/* Outer button meets WCAG 2.2 SC 2.5.8 (24x24px) while .glyph stays 1.05rem visually. */
 .trigger {
   appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.05rem;
-  height: 1.05rem;
-  margin-left: 0.25rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-left: 0.1rem;
   padding: 0;
-  border: 1px solid var(--rule-strong);
-  border-radius: 50%;
+  border: 0;
   background: none;
   color: var(--graphite);
   font-family: inherit;
@@ -33,15 +33,26 @@
   cursor: help;
 }
 
-.trigger:hover,
-.trigger[aria-expanded="true"] {
+.glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.05rem;
+  height: 1.05rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 50%;
+}
+
+.trigger:hover .glyph,
+.trigger[aria-expanded="true"] .glyph {
   color: var(--ink);
   border-color: var(--ink);
 }
 
 .trigger:focus-visible {
   outline: 2px solid var(--ink);
-  outline-offset: 2px;
+  outline-offset: 1px;
+  border-radius: var(--radius);
 }
 
 /* 280px is the brief's cap; the tip is plain text, so it wraps rather than truncates. */

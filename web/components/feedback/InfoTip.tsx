@@ -49,6 +49,7 @@ export function InfoTip({
   const [open, setOpen] = useState(false);
   const id = useId();
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const lastPointer = useRef<string | null>(null);
 
   const close = useCallback(() => setOpen(false), []);
 
@@ -87,13 +88,30 @@ export function InfoTip({
         aria-label={`About ${label}`}
         aria-describedby={open ? id : undefined}
         aria-expanded={open}
-        onMouseEnter={show}
-        onFocus={show}
-        onClick={() => (open ? setOpen(false) : show())}
-        onMouseLeave={() => setOpen(false)}
+        onPointerDown={(event) => {
+          lastPointer.current = event.pointerType;
+        }}
+        onMouseEnter={() => {
+          if (lastPointer.current !== "touch") show();
+        }}
+        onFocus={() => {
+          // On touch screens a tap fires focus right before click; opening on focus
+          // would make onClick immediately close the tip again.
+          if (lastPointer.current !== "touch") show();
+        }}
+        onClick={() => {
+          lastPointer.current = null;
+          if (open) setOpen(false);
+          else show();
+        }}
+        onMouseLeave={() => {
+          if (lastPointer.current !== "touch") setOpen(false);
+        }}
         onBlur={() => setOpen(false)}
       >
-        <span aria-hidden="true">i</span>
+        <span className={styles.glyph} aria-hidden="true">
+          i
+        </span>
       </button>
       {open ? (
         <span id={id} role="tooltip" className={styles.tip}>

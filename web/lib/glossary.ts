@@ -56,13 +56,24 @@ export interface GlossaryTerm {
  */
 export const GLOSSARY_TERMS = [
   {
+    id: "active-share",
+    label: "Active share",
+    short:
+      "How different your portfolio weights are from a benchmark: half the sum of absolute weight gaps across all companies held by either side.",
+    definition:
+      "Active share compares your portfolio's looked-through company weights against a benchmark across the union of companies held by either side: ½ Σ |w(portfolio) − w(benchmark)|. Companies only in the benchmark contribute their full benchmark weight to the sum, and companies only in your portfolio contribute yours. 0% means identical weights; 100% means no company in common. It measures difference from a reference index, never quality or skill.",
+    expert: "½ Σ |wₚ(i) − w_b(i)| over portfolio ∪ benchmark.",
+    appears:
+      "The Companies lens benchmark comparison row and the methodology section on the benchmark.",
+  },
+  {
     id: "age",
     label: "Age",
     short:
       "The gap between the end of a fund's reporting period and the day the SEC received the filing. Holdings are quarterly, so a figure here is usually 60 to 150 days old.",
     definition:
-      "A filing carries two dates, and the age is the distance between them: the reporting period, which is the quarter-end the holdings describe, and the filed date, which is the day EDGAR received the form. The release stores it as lag_days and the site prints it rather than an “updated” stamp, because nothing here updates between filings. A fund's holdings are typically 60 to 150 days old by the time they are published; the freshness strip shows the longest such gap among the funds in the portfolio.",
-    appears: "The freshness strip on the X-Ray, every fund row, and each fund page.",
+      "A filing carries two dates, and the age is the distance between them: the reporting period, which is the quarter-end the holdings describe, and the filed date, which is the day EDGAR received the form. The release stores it as lag_days and the site prints it rather than an “updated” stamp, because nothing here updates between filings. A fund's holdings are typically 60 to 150 days old by the time they are published; the portfolio summary and Funds lens show the longest such gap among the funds you hold.",
+    appears: "The Portfolio summary, Data Quality and Funds lenses, and each fund page.",
   },
   {
     id: "basis-point",
@@ -92,7 +103,7 @@ export const GLOSSARY_TERMS = [
       "Counts every company, giving small ones partial credit. It is the less sensitive of the two counts: every company contributes, so a mix of many small positions reads as the many holdings it is, and one very large position moves it less than it moves Core. Core is always at or below Broad. A wide gap means a few large positions dominate a long tail.",
     expert: "exp(Shannon entropy); Hill number of order 1.",
     appears:
-      "Beside Core in the answer strip, the Companies lens summary block and the Funds lens columns, and the methodology section on effective holdings.",
+      "Beside Core in the Companies lens summary block, the Funds lens columns, and the methodology section on effective holdings.",
   },
   {
     id: "cash-line",
@@ -100,9 +111,9 @@ export const GLOSSARY_TERMS = [
     short:
       "A position a fund files as cash. It has no company behind it by definition, so it is not a matching failure — but it does count against that fund's coverage.",
     definition:
-      "A fund's N-PORT can carry cash and cash-equivalent rows. That money is part of the fund, and part of yours, so it dilutes concentration rather than being dropped; but it is not a company, so it is never reported as a mapping failure either. Because a fund's coverage is measured over every row it files, its cash line lowers its coverage, and the freshness strip's “Not traced” note names cash and derivatives for that reason. Cash you hold yourself is a different thing: it is not inside any fund, so it sits outside the coverage ratio altogether and the strip gives it a cell of its own.",
+      "A fund's N-PORT can carry cash and cash-equivalent rows. That money is part of the fund, and part of yours, so it dilutes concentration rather than being dropped; but it is not a company, so it is never reported as a mapping failure either. Because a fund's coverage is measured over every row it files, its cash line lowers its coverage, and the Data Quality lens separates cash and derivatives from unidentified issuers. Cash you hold yourself is not inside any fund, so it sits outside the fund coverage ratio altogether.",
     appears:
-      "The “What is not traced” section of the X-Ray, the coverage chips and the Data Quality lens.",
+      "The Data Quality lens, the coverage chips beside each fund, and the methodology section on coverage.",
   },
   {
     id: "company",
@@ -110,9 +121,9 @@ export const GLOSSARY_TERMS = [
     short:
       "One issuer, counted once. Every holding that resolves to the same company is summed into one row — two share classes of an issuer are one company.",
     definition:
-      "The ledger is a list of companies, not of positions. Each holding is matched to an identity — an SEC CIK for a US operating company, or a GLEIF legal-entity id for an issuer that files no N-PORT — and every holding of that identity is summed into a single row. A stock you hold directly lands on the same row as any fund's holding of it. A holding whose identity cannot be established is not spread across the companies that did resolve: it stays unmapped, and it is counted and disclosed separately.",
+      "The ledger is a list of companies, not of positions. Each holding is matched to an identity — an SEC CIK for a US operating company, a GLEIF legal-entity id, a direct ISIN match, or a public-domain OpenFIGI share-class FIGI for foreign equity listings — and every holding of that identity is summed into a single row. A stock you hold directly lands on the same row as any fund's holding of it. A holding whose identity cannot be established is not spread across the companies that did resolve: it stays unmapped, and it is counted and disclosed separately.",
     appears:
-      "Every table on the site: the X-Ray ledger, the company directory, fund pages, and the compare page.",
+      "Every table on the site: the Portfolio Companies lens, the company directory, fund pages, and the compare page.",
   },
   {
     id: "core",
@@ -123,7 +134,7 @@ export const GLOSSARY_TERMS = [
       "Counts mostly your largest positions, so a few big names pull it down fast. It is the stricter of the two counts: squaring a share rewards size twice, so the largest positions decide most of the answer while the tail barely moves it. Core is always at or below Broad. A wide gap means a few large positions dominate a long tail.",
     expert: "1/HHI (inverse Simpson index; Hill number of order 2).",
     appears:
-      "Beside Broad in the answer strip, the Companies lens summary block and the Funds lens columns, and the methodology section on effective holdings.",
+      "Beside Broad in the Companies lens summary block, the Funds lens columns, and the methodology section on effective holdings.",
   },
   {
     id: "coverage",
@@ -133,7 +144,7 @@ export const GLOSSARY_TERMS = [
     definition:
       "Coverage is measured by weight, never by counting rows: 100 × (weight with a company) ÷ (gross weight of every position the fund files). Gross, not net: both sides of a short count, so a fund that holds 100% long and 50% short is measured against 150% of its net assets and the ratio cannot exceed 100%. The fund's own cash line counts against it. The headline figure blends asset classes with different ceilings — a debt row only resolves when its issuer is a corporate issuer, and cash never does — so coverage is also measured inside each class, which is the only version that can be compared between two funds. For a whole portfolio the same ratio is applied to each fund's share of it and to any stock you hold directly, with cash you hold yourself outside both numerator and denominator. Coverage is printed beside every fund and beside every figure it qualifies, and concentration metrics are withheld below 60%.",
     appears:
-      "The coverage chip beside each fund in the portfolio, the freshness strip, fund pages and the Data Quality lens.",
+      "The coverage chip beside each fund, the Portfolio metric strip, fund pages, and the Data Quality lens.",
   },
   {
     id: "direct-holding",
@@ -143,7 +154,17 @@ export const GLOSSARY_TERMS = [
     definition:
       "The portfolio can hold a stock directly as well as funds. A direct holding is resolved to the same company identity the funds use, given the weight you entered, and added to that company's row: a company held both directly and through a fund is one line, at the sum of the two. It counts toward coverage and concentration exactly as a fund's holdings do. In percentage mode, amounts that do not add up to 100% leave an unallocated remainder, which is reported as unallocated weight instead of being treated as cash or spread over the other entries; in dollar mode the amounts are the whole, and each weight is its amount divided by their sum.",
     appears:
-      "The portfolio builder, and the X-Ray ledger, where a row you hold directly is shaded.",
+      "The holdings pane and the Companies table, where a row you hold directly is shaded.",
+  },
+  {
+    id: "effective-funds",
+    label: "Effective funds",
+    short:
+      "How many equal-sized funds your fund mix behaves like (1 ÷ Σ Wₖ²). Five funds with 90% in one ETF behave like roughly 1.2 funds.",
+    definition:
+      "Just as Core measures how evenly your money sits across underlying companies, Effective funds measures how evenly your fund dollars sit across the funds you entered: 1 ÷ Σ Wₖ² over normalised positive fund weights, excluding direct stocks and cash. If you hold ten ETFs but keep 85% in one core fund, overlapping holdings aside, the mix at the wrapper level behaves like about 1.4 funds rather than ten.",
+    expert: "1 / Σ Wₖ² (inverse Herfindahl index over normalised fund weights).",
+    appears: "The Funds metric tab under the holdings count.",
   },
   {
     id: "effective-holdings",
@@ -153,7 +174,7 @@ export const GLOSSARY_TERMS = [
     definition:
       "How many equal-sized holdings your mix acts like. It measures how evenly your money is spread across companies, not risk: it ignores how companies move together. It is printed as two counts, Core and Broad, because a long tail can fairly be counted in more than one way: mostly by the largest positions, or company by company. Both are computed after look-through merging, from the same company rows as the rest of the ledger, so a company held through three funds is one company and the pair describes the mix rather than an average of the funds inside it.",
     appears:
-      "The answer strip, the Companies lens summary block and the Funds lens columns, and the methodology section on effective holdings.",
+      "The Companies metric tab, the Companies lens summary block, the Funds lens columns, and the methodology section on effective holdings.",
   },
   {
     id: "effective-number",
@@ -172,7 +193,7 @@ export const GLOSSARY_TERMS = [
     definition:
       "The filed date is when EDGAR accepted the filing. It is stored as filed_at and each fund page links the filing it came from. A filing date is a fact about paperwork, not about the market, so the site shows it beside the reporting period instead of as an “updated” stamp; a portfolio whose funds filed on different days shows the oldest period and the longest gap rather than an average of them.",
     appears:
-      "The freshness strip, every fund row in the portfolio, and each fund page's source line.",
+      "Every fund row in the portfolio, the Funds lens, and each fund page's source line.",
   },
   {
     id: "fund",
@@ -236,18 +257,28 @@ export const GLOSSARY_TERMS = [
     short:
       "The quarter-end a fund's holdings describe — a date in the filing, not today. Every number here is dated to one.",
     definition:
-      "The reporting period is the date the holdings describe: the end of the quarter a fund's N-PORT covers, stored as as_of. It is not a build date and not today, and the site never substitutes one for the other. A portfolio assembled from funds with different quarter-ends shows the oldest of them in the freshness strip, so the date on screen is the date of the oldest number on screen.",
-    appears: "The freshness strip, every fund row, and each fund page's header.",
+      "The reporting period is the date the holdings describe: the end of the quarter a fund's N-PORT covers, stored as as_of. It is not a build date and not today, and the site never substitutes one for the other. A portfolio assembled from funds with different quarter-ends shows the oldest of them in the Portfolio summary and Funds lens, so the date on screen is the date of the oldest number on screen.",
+    appears: "The Portfolio notes strip, every fund row, and each fund page's header.",
   },
   {
     id: "share-class",
     label: "Share class",
     short:
-      "One of several tickers that buy the same fund portfolio, with its own fees and minimums. Every class of a portfolio shares one holdings document here.",
+      "One of several tickers that buy the same fund portfolio, with its own expense ratio and minimums. Every class of a portfolio shares one holdings document here.",
     definition:
-      "A fund is one portfolio; a share class is a way to buy it, with its own ticker, fees and minimum (VOO, VFIAX and VFINX are three classes of one portfolio). The release publishes one document per portfolio and a map from each share-class ticker to it, so typing any class finds the same holdings. What differs between classes — fees, minimums — is not shown anywhere on the site, because the holdings are the same and the site does not report fees.",
+      "A fund is one portfolio; a share class is a way to buy it, with its own ticker, expense ratio and minimum (VOO, VFIAX and VFINX are three classes of one portfolio). The release publishes one holdings document per portfolio alongside each class's stated prospectus fee, and maps every share-class ticker to that portfolio. Fund pages show the fee table across classes, and your portfolio shows the fee of whichever ticker class you entered.",
     appears:
-      "The portfolio builder when a typed ticker turns out to be a share class, and the fund directory's search.",
+      "The portfolio builder, the Funds lens expense column, the fund directory search, and each fund page.",
+  },
+  {
+    id: "style-benchmark",
+    label: "Style benchmark",
+    short:
+      "An equal-weighted composite of tagged peer ETFs in the same equity size-and-style category, shown automatically for single-family style portfolios.",
+    definition:
+      "When every fund in your portfolio belongs to one equity style family and passes its regional purity check, the Companies lens builds an equal-weighted (1 ÷ n) peer composite of tagged funds in those style classes. Peer funds whose N-PORT lags the newest member by more than 120 days are excluded, and the view hides itself whenever a held fund is untagged or two families are mixed rather than guessing.",
+    appears:
+      "The Companies lens benchmark picker, Active share line, and unowned style names table.",
   },
   {
     id: "top-10",
@@ -265,7 +296,7 @@ export const GLOSSARY_TERMS = [
       "Weight in a percentage-entered portfolio that no entry accounts for. It is reported as unallocated, never turned into cash or spread over the other holdings.",
     definition:
       "In percentage mode the entries have to add up to 100% before they describe a whole portfolio, and a set that adds to less leaves a remainder. The builder prints that remainder as unallocated weight: calling it cash would invent a holding nobody entered, and dividing it across the other rows would invent weights. Dollar mode has no unallocated weight at all, because the amounts are the whole and each weight is its amount divided by their sum. Unallocated weight is not unmapped weight: the first is a gap in what the reader entered, the second a gap in what could be identified inside a fund.",
-    appears: "The portfolio builder's allocation line, and the freshness strip.",
+    appears: "The portfolio builder's allocation line and incomplete-portfolio notice.",
   },
   {
     id: "unmapped-weight",
@@ -273,9 +304,9 @@ export const GLOSSARY_TERMS = [
     short:
       "Weight in positions that could not be matched to a company. It is counted and disclosed, and never spread across the companies that did resolve.",
     definition:
-      "Unmapped weight is the part of a fund's weight whose positions have no company identity: a foreign issuer with no SEC ticker and no usable legal-entity identifier, a trust or partnership name that cannot be corroborated, or cash and derivatives, which have no company by definition. It is counted, split by cause and printed — never dropped, never back-filled from another source, and never divided across the companies that did resolve, because that is exactly how a fund with 40% of its weight explained comes to look average. The X-Ray separates the two causes, because a holding that could not be identified and a cash line are different facts about a fund.",
+      "Unmapped weight is the part of a fund's weight whose positions have no company identity: a foreign issuer with no SEC ticker and no usable legal-entity or OpenFIGI match, a trust or partnership name that cannot be corroborated, or cash and derivatives, which have no company by definition. It is counted, split by cause and printed — never dropped, never back-filled from another source, and never divided across the companies that did resolve, because that is exactly how a fund with 40% of its weight explained comes to look average. The Data Quality lens separates the causes, because an unidentified issuer and a cash line are different facts about a fund.",
     appears:
-      "The “What is not traced” section of the X-Ray, the coverage chips and the Data Quality lens.",
+      "The Data Quality lens, the coverage chips beside each fund, and each fund page.",
   },
 ] as const satisfies readonly GlossaryTerm[];
 

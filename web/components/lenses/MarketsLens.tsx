@@ -135,6 +135,26 @@ export function MarketsLens({ model }: LensProps) {
   // release may publish one, and until it is here every company would draw as
   // unplaced. Say which it is rather than printing a bar that is 100% grey.
   if (model.countries === null) {
+    if (model.countriesError) {
+      return (
+        <LensState
+          tone="alert"
+          title="The country map could not be read"
+          body={model.countriesError.message}
+          action={
+            model.retryCountries ? (
+              <button
+                type="button"
+                className="btn btn--quiet btn--sm"
+                onClick={model.retryCountries}
+              >
+                Try again
+              </button>
+            ) : undefined
+          }
+        />
+      );
+    }
     return (
       <LensState
         title="Waiting for the country map"

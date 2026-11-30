@@ -57,6 +57,8 @@ const SECTIONS: readonly ReadingSection[] = [
   { id: "fees", title: "Fees: the expense ratio a prospectus states" },
   { id: "limits", title: "What is not known" },
   { id: "benchmark", title: "The benchmark: VT by default, five to choose from" },
+  { id: "active-share", title: "Active share", depth: 3 },
+  { id: "style-benchmark", title: "Style benchmark", depth: 3 },
   { id: "corrections", title: "Corrections" },
   { id: "attribution", title: "Source attribution" },
 ];
@@ -87,7 +89,11 @@ export default function MethodologyPage() {
         exchange list for operating companies, and the fund list that maps a symbol to a
         CIK and a series. The GLEIF golden copy, which is CC0, supplies legal-entity
         identity, jurisdiction, and the ISIN-to-LEI mapping for issuers that file no
-        N-PORT of their own.
+        N-PORT of their own. For foreign and exchange-listed shares where neither CIK nor
+        LEI is matched directly, the pipeline queries the OpenFIGI API via a keyed lookup
+        cache over ISIN and SEDOL codes, keeping only three public-domain fields: the
+        share-class FIGI, market sector, and security type. OpenFIGI names and tickers are
+        never stored or redistributed.
       </p>
       <p>
         No issuer website, no vendor feed and no scraped page contributes a number to this
@@ -139,10 +145,12 @@ export default function MethodologyPage() {
         Each position is matched to a <Term name="company">company</Term> through the
         identifiers in the filing, deterministically, by the same rules on every build. An
         SEC operating company is keyed by its CIK. An issuer that files no N-PORT is keyed
-        by a legal-entity identifier from GLEIF where the filing carries one. A ticker
-        never decides identity on its own: a ticker or a name that resolves without
-        corroboration is refused, which is why the same list of positions can resolve more
-        completely on one release than on another.
+        by a legal-entity identifier from GLEIF where the filing carries one, by a direct
+        ISIN match against resolved companies, or by an OpenFIGI share-class FIGI (stored
+        in an HMAC-keyed cache over ISIN and SEDOL lines). A ticker never decides identity
+        on its own: a ticker or a name that resolves without corroboration is refused,
+        which is why the same list of positions can resolve more completely on one release
+        than on another.
       </p>
       <p>
         A position that cannot be matched is <Term name="unmapped-weight">unmapped</Term>:
@@ -429,7 +437,23 @@ export default function MethodologyPage() {
       <p>
         The single-company-risk bands are a design choice informed by research, not a
         published standard: Evans and Archer (1968) at 16 equal-weighted securities,
-        Statman (1987) at 30 to 40, and Domian, Louton and Racine (2007) at 164.
+        Statman (1987) at 30 to 40, and Domian, Louton and Racine (2007) at 164. The bands
+        split Core at fixed thresholds: below 10 is Very concentrated, 10 to 30 is
+        Concentrated, 30 to 60 is Moderate, 60 to 150 is Diversified, and 150 or higher is
+        Broadly diversified.
+      </p>
+      <p>
+        One denominator difference is worth noting across pages. Each fund page computes
+        Same-size companies (1 ÷ HHI) over un-renormalised NAV weights, whereas Portfolio
+        Core renormalises matched company shares s_i = w_i / T to sum to 1. When a fund
+        carries cash, derivatives, or unmatched positions (T ≠ 1), its fund page and its
+        single-fund row in the Funds lens therefore differ by a factor of 1 / T², and both
+        show the exact figure for their stated denominator.
+      </p>
+      <p>
+        On the Funds tab, Effective funds computes 1 ÷ Σ W_k² over normalised positive
+        fund weights W_k (excluding cash and direct stocks), so a five-fund mix with 90%
+        in one ETF behaves like about 1.2 funds rather than five.
       </p>
       <p>
         Effective holdings measure how evenly money is spread across companies. They
@@ -989,6 +1013,29 @@ export default function MethodologyPage() {
         include the company.
       </p>
 
+      <h3 id="active-share">Active share</h3>
+      <p>
+        Against either the chosen single-fund benchmark or an automatic style benchmark,{" "}
+        <Term name="active-share">Active share</Term> is half the sum of absolute weight
+        differences across the union of companies held by your portfolio and the
+        benchmark: ½ Σ |w_p(i) − w_b(i)|. Every benchmark-only company enters with a zero
+        portfolio weight, and every portfolio-only company enters with a zero benchmark
+        weight. 0% means identical weights; 100% means no shared company. It is a measure
+        of distance, not quality or expected return.
+      </p>
+
+      <h3 id="style-benchmark">Style benchmark</h3>
+      <p>
+        For equity portfolios whose funds belong to one size-and-style family,{" "}
+        <Term name="style-benchmark">Style benchmark</Term> compares the mix against an
+        equal-weighted (1 ÷ n) peer composite of tagged funds in that same style class.
+        The gate fails closed — hiding the column — whenever any held fund is untagged,
+        two families are mixed, or a fund fails the class&rsquo;s 95% regional purity
+        check measured over placed company weight. Peer funds whose filing lags the newest
+        peer by more than 120 days are excluded from the composite, and the table below
+        names top style-benchmark companies you do not currently hold.
+      </p>
+
       <h2 id="corrections">Corrections</h2>
       <p>
         If a number here disagrees with a fund&rsquo;s own filing, the filing is right.
@@ -999,10 +1046,11 @@ export default function MethodologyPage() {
       <h2 id="attribution">Source attribution</h2>
       <p>
         Source: SEC EDGAR — Form N-PORT filings, the expense ratio stated in 485BPOS and
-        497 prospectuses, submission records, and the company and fund ticker files — and
-        the GLEIF golden copy (CC0) for legal-entity identity and jurisdiction. No SEC
-        seal or logo is used, and neither the SEC nor GLEIF has reviewed, approved, or
-        endorsed this site. {LEGAL_ENTITY} operates UnpackFund.
+        497 prospectuses, submission records, and the company and fund ticker files —
+        along with the GLEIF golden copy (CC0) for legal-entity identity and OpenFIGI
+        public-domain share-class FIGIs for foreign security matching. No SEC seal or logo
+        is used, and neither the SEC, GLEIF, nor OpenFIGI / Bloomberg has reviewed,
+        approved, or endorsed this site. {LEGAL_ENTITY} operates UnpackFund.
       </p>
     </ReadingLayout>
   );
