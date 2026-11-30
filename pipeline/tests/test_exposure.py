@@ -1,0 +1,433 @@
+"""Single-name equity swaps as exposure (ADR-0032).
+
+Every expected number below is arithmetic a person can check on paper, not a captured run.
+The fund has net assets of 1,000,000. Its rows (value → weight):
+
+    Apple direct            50,000   →  500 bp
+    Alphabet direct         50,000   →  500 bp
+    swap A  Apple    long  200,000 notional, unrealised +10,000
+    swap B  Alphabet long  250,000 notional, unrealised −20,000   (losing money, still long)
+    swap C  Apple   short   50,000 notional, unrealised  +2,000   (fund pays the stock's return)
+    T-bills                908,000   (the balance: 1,000,000 − 50,000 − 50,000 − 10,000 + 20,000 − 2,000)
+
+    Apple exposure     5% + 20% − 5% = 20%   → 2,000 bp   (direct 500, swap 1,500)
+    Alphabet exposure  5% + 25%      = 30%   → 3,000 bp   (direct 500, swap 2,500)
+    net notional placed (200,000 + 250,000 − 50,000) / 1,000,000 = 40% → 4,000 bp
+    HHI 0.2² + 0.3² = 0.13 → effective N 1 / 0.13 = 7.692308; top-10 = 50.0
+    T-bills are collateral: 908,000 / 1,000,000 → 9,080 bp, outside the coverage denominator.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from pipeline import artifact, exposure, fixtures, weights
+from pipeline.nport import parse
+
+NAV = 1_000_000.0
+
+
+def _row(name, ticker, value, *, asset_cat="EC", issuer="CORP", units="NS") -> str:
+    ticker_xml = f'<ticker value="{ticker}"/>' if ticker else ""
+    return f"""
+      <invstOrSec>
+        <name>{name}</name><lei>N/A</lei><title>{name.upper()}</title><cusip>N/A</cusip>
+        <identifiers>{ticker_xml}</identifiers>
+        <balance>1</balance><units>{units}</units><curCd>USD</curCd>
+        <valUSD>{value:.2f}</valUSD><pctVal>{value / NAV * 100:.10f}</pctVal>
+        <assetCat>{asset_cat}</assetCat><issuerCat>{issuer}</issuerCat>
+        <invCountry>US</invCountry>
+      </invstOrSec>"""
+
+
+def _swap(title, value, notional, *, ref, legs="receive", cur="USD") -> str:
+    if ref == "index":
+        reference = "<indexBasketInfo><indexName>Some Index</indexName></indexBasketInfo>"
+    else:
+        name, ticker = ref
+        reference = (
+            f"<otherRefInst><issuerName>{name}</issuerName><issueTitle>{name}</issueTitle>"
+            f'<identifiers><ticker value="{ticker}"/></identifiers></otherRefInst>'
+        )
+    other = '<otherRecDesc fixedOrFloating="Other">UNDERLYING RETURN</otherRecDesc>'
+    rate = '<floatingPmntDesc fixedOrFloating="Floating" floatingRtIndex="OBFR01 INDEX"/>'
+    pay_other = '<otherPmntDesc fixedOrFloating="Other">UNDERLYING RETURN</otherPmntDesc>'
+    rec_rate = '<floatingRecDesc fixedOrFloating="Floating" floatingRtIndex="OBFR01 INDEX"/>'
+    leg_xml = {
+        "receive": other + rate,
+        "pay": rec_rate + pay_other,
+        "both": other + pay_other,
+    }[legs]
+    return f"""
+      <invstOrSec>
+        <name>N/A</name><lei>N/A</lei><title>{title}</title><cusip>N/A</cusip>
+        <balance>1</balance><units>NC</units><curCd>USD</curCd>
+        <valUSD>{value:.2f}</valUSD><pctVal>{value / NAV * 100:.10f}</pctVal>
+        <assetCat>DE</assetCat><invCountry>US</invCountry>
+        <derivativeInfo>
+          <swapDeriv derivCat="SWP">
+            <counterparties><counterpartyName>BANK</counterpartyName></counterparties>
+            <descRefInstrmnt>{reference}</descRefInstrmnt>
+            <swapFlag>Y</swapFlag>{leg_xml}
+            <notionalAmt>{notional:.2f}</notionalAmt><curCd>{cur}</curCd>
+            <unrealizedAppr>{value:.2f}</unrealizedAppr>
+          </swapDeriv>
+        </derivativeInfo>
+      </invstOrSec>"""
+
+
+def _filing(rows: list[str]):
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<edgarSubmission xmlns="http://www.sec.gov/edgar/nport">
+  <headerData><submissionType>NPORT-P</submissionType>
+    <filerInfo><seriesClassInfo><seriesId>S000000009</seriesId></seriesClassInfo></filerInfo>
+    <accessionNumber>0000000000-26-000009</accessionNumber></headerData>
+  <formData>
+    <genInfo><regName>TEST TRUST</regName><seriesName>Swap Test ETF</seriesName>
+      <seriesId>S000000009</seriesId><repPdDate>2026-06-30</repPdDate><repPdEnd>2026-06-30</repPdEnd></genInfo>
+    <fundInfo><totAssets>{NAV:.2f}</totAssets><totLiabs>0.00</totLiabs><netAssets>{NAV:.2f}</netAssets></fundInfo>
+    <invstOrSecs>{"".join(rows)}</invstOrSecs>
+  </formData>
+</edgarSubmission>""".encode()
+    return parse(xml)
+
+
+APPLE = ("Apple Inc", "AAPL")
+ALPHABET = ("Alphabet Inc.", "GOOGL")
+
+
+def _base_rows() -> list[str]:
+    return [
+        _row("Apple Inc", "AAPL", 50_000),
+        _row("Alphabet Inc.", "GOOGL", 50_000),
+        _swap("APPLE SWAP A", 10_000, 200_000, ref=APPLE),
+        _swap("ALPHABET SWAP B", -20_000, 250_000, ref=ALPHABET),
+        _swap("APPLE SWAP C", 2_000, 50_000, ref=APPLE, legs="pay"),
+        _row("TREASURY BILL", None, 908_000, asset_cat="DBT", issuer="UST", units="PA"),
+    ]
+
+
+def _run(rows: list[str]):
+    filing = _filing(rows)
+    index = fixtures.sample_index()
+    filed = weights.build_vector(filing.holdings, index, filing.net_assets, lag_days=59)
+    result = exposure.build(filing.holdings, filed, index, filing.net_assets, lag_days=59)
+    return filing, filed, result
+
+
+# --- the parser --------------------------------------------------------------
+
+
+def test_parser_reads_the_swap_the_way_the_filing_states_it():
+    filing = _filing(_base_rows())
+    swaps = [h for h in filing.holdings if h.deriv_cat == "SWP"]
+    assert [(s.notional_usd, s.swap_leg, s.swap_ref.kind, s.swap_ref.ticker) for s in swaps] == [
+        (200_000.0, "receive", "single", "AAPL"),
+        (250_000.0, "receive", "single", "GOOGL"),
+        (50_000.0, "pay", "single", "AAPL"),
+    ]
+    assert swaps[0].unrealized_usd == 10_000.0
+    # a row with no swapDeriv carries nothing
+    assert filing.holdings[0].deriv_cat is None and filing.holdings[0].swap_leg is None
+
+
+# --- the numbers -------------------------------------------------------------
+
+
+def test_exposure_is_direct_plus_signed_notional_over_net_assets():
+    _filing_, _filed, result = _run(_base_rows())
+    block = result.block
+    assert block is not None and block["method"] == "single_name_swap_v1"
+    rows = {r["ticker"]: r for r in block["holdings"]}
+    # Apple 5% + 20% − 5% = 20%; Alphabet 5% + 25% = 30%, by hand.
+    assert (rows["AAPL"]["weight_bp"], rows["AAPL"]["direct_bp"], rows["AAPL"]["swap_bp"]) == (
+        2000, 500, 1500,
+    )
+    assert (rows["GOOGL"]["weight_bp"], rows["GOOGL"]["direct_bp"], rows["GOOGL"]["swap_bp"]) == (
+        3000, 500, 2500,
+    )
+    assert [r["ticker"] for r in block["holdings"]] == ["GOOGL", "AAPL"]  # largest first
+    assert block["swap_rows_placed"] == 3
+    assert block["notional_placed_bp"] == 4000  # (200k + 250k − 50k) / 1,000k
+    assert block["collateral_bp"] == 9080  # the T-bills, not a holding
+    assert block["unattributed_bp"] == 0
+    assert block["coverage_pct"] == 100.0  # collateral is outside the coverage book
+    metrics = block["metrics"]
+    assert metrics["hhi"] == pytest.approx(0.13)  # 0.2² + 0.3²
+    assert metrics["effective_n"] == pytest.approx(1 / 0.13, abs=1e-6)  # 7.692308
+    assert metrics["top10_pct"] == 50.0
+
+
+def test_the_sign_comes_from_the_leg_never_from_valusd():
+    """Swap B loses money (valUSD −20,000) and is still +25% long exposure; swap C earns
+    (+2,000) and is still −5% short exposure."""
+    _filing_, _filed, result = _run(_base_rows())
+    rows = {r["ticker"]: r for r in result.block["holdings"]}
+    assert rows["GOOGL"]["swap_bp"] == 2500  # long, despite the loss
+    assert rows["AAPL"]["swap_bp"] == 1500  # 2,000 long − 500 short, despite the gain
+
+
+def test_every_row_adds_up_and_the_filed_vector_is_untouched():
+    filing, filed, result = _run(_base_rows())
+    for row in result.block["holdings"]:
+        assert row["weight_bp"] == row["direct_bp"] + row["swap_bp"]
+    # The filed view still reads as filed: swaps are unmapped derivative rows, and Apple is
+    # the 5% the fund actually owns. Nothing here may change.
+    apple = [r for r in filed.holdings if r.company_id and r.ticker == "AAPL"]
+    assert [r.weight_bp for r in apple] == [500]
+    assert any(r.asset_cat == "derivative" for r in filed.holdings)
+
+
+# --- what is refused, and counted --------------------------------------------
+
+
+def test_refusals_are_counted_by_reason_and_move_no_number():
+    rows = _base_rows() + [
+        _swap("BOTH LEGS", 0, 400_000, ref=APPLE, legs="both"),
+        _swap("EURO NOTIONAL", 0, 400_000, ref=APPLE, cur="EUR"),
+        _swap("UNKNOWN CO", 0, 400_000, ref=("Totally Unknown Co", "ZZZZ")),
+        _swap("INDEX SWAP", 0, 400_000, ref="index"),
+    ]
+    _filing_, _filed, result = _run(rows)
+    assert result.placed == 3
+    # The index swap is not this rule's shape, so it is not "unplaced" — it is simply untouched.
+    assert result.unplaced == 3
+    assert dict(result.reasons) == {
+        exposure.LEG_UNKNOWN: 1,
+        exposure.NON_USD: 1,
+        exposure.LADDER_REFUSED: 1,
+    }
+    rows_by_ticker = {r["ticker"]: r["weight_bp"] for r in result.block["holdings"]}
+    assert rows_by_ticker == {"GOOGL": 3000, "AAPL": 2000}
+    assert result.block["swap_rows_unplaced"] == 3
+
+
+def test_a_fund_with_no_placeable_swap_publishes_the_same_bytes():
+    filing = fixtures.sample_filing()  # a futures row, no swap
+    index = fixtures.sample_index()
+    filed = weights.build_vector(filing.holdings, index, filing.net_assets, lag_days=59)
+    result = exposure.build(filing.holdings, filed, index, filing.net_assets, lag_days=59)
+    assert result.block is None and result.placed == 0
+    document = fixtures.sample_document()
+    assert artifact.with_exposure(document, None) is document
+    assert artifact.canonical_bytes(artifact.with_exposure(document, None)) == (
+        artifact.canonical_bytes(document)
+    )
+
+
+def test_gross_notional_beyond_five_times_nav_withholds_the_view():
+    """A notional filed in the wrong unit must not become 100x exposure."""
+    rows = [
+        _row("Apple Inc", "AAPL", 500_000),
+        _row("TREASURY BILL", None, 500_000, asset_cat="DBT", issuer="UST", units="PA"),
+        _swap("HUGE SWAP", 0, 6_000_000, ref=APPLE),
+    ]
+    _filing_, _filed, result = _run(rows)
+    assert result.placed == 1
+    assert result.withheld == "gross_notional_over_band"
+    assert result.block is None
+
+
+# --- the document ------------------------------------------------------------
+
+
+def test_exposure_sits_before_warnings_and_survives_a_flatten():
+    _filing_, _filed, result = _run(_base_rows())
+    document = fixtures.sample_document()
+    with_view = artifact.with_exposure(document, result.block)
+    keys = list(with_view)
+    assert keys.index("exposure") == keys.index("warnings") - 1
+    # The components-only path rebuilds the document field by field; the block must survive it.
+    rebuilt = artifact.attach_fund_of_funds(
+        with_view,
+        holdings=with_view["holdings"],
+        coverage_pct=with_view["coverage_pct"],
+        metrics=with_view["metrics"],
+        components=[],
+        warnings=with_view["warnings"],
+    )
+    assert rebuilt["exposure"] == result.block
+    assert list(rebuilt).index("exposure") == list(rebuilt).index("warnings") - 1
+
+
+# --- the validator gate: seed each error, assert the named check fires ---------
+
+
+def _exposed_document():
+    filing, _filed, result = _run(_base_rows())
+    index = fixtures.sample_index()
+    document = fixtures.sample_document(filing, index)
+    return artifact.with_exposure(document, result.block)
+
+
+def _failures(document) -> list[str]:
+    from pipeline.validate import Report, _check_exposure
+
+    report = Report()
+    _check_exposure(document, report)
+    return report.failures
+
+
+def _failed_paths(document) -> str:
+    import io
+    import contextlib
+    from pipeline.validate import Report, _check_exposure
+
+    report = Report()
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        _check_exposure(document, report)
+    return buffer.getvalue()
+
+
+def test_a_well_formed_exposure_block_passes_the_gate():
+    assert _failures(_exposed_document()) == 0
+
+
+@pytest.mark.parametrize(
+    "mutate, named",
+    [
+        (lambda b: b["holdings"][0].update(swap_bp=b["holdings"][0]["swap_bp"] + 10), "exposure.sum"),
+        (lambda b: b.update(method="other"), "exposure.method"),
+        (lambda b: b.update(notional_placed_bp=9_999), "exposure.notional_placed_bp"),
+        (lambda b: b.update(coverage_pct=42.0), "exposure.coverage_pct"),
+        (lambda b: b["metrics"].update(hhi=0.5), "exposure.metrics"),
+        (lambda b: b["holdings"].reverse(), "exposure.order"),
+        (lambda b: b["holdings"].append(dict(b["holdings"][0])), "exposure.duplicate_company"),
+        (
+            lambda b: b["holdings"][0].update(weight_bp=99_000, swap_bp=98_500),
+            "exposure.gross",
+        ),
+    ],
+)
+def test_each_seeded_error_is_caught_by_its_own_check(mutate, named):
+    import copy
+
+    document = copy.deepcopy(_exposed_document())
+    mutate(document["exposure"])
+    assert _failures(document) > 0
+    assert named in _failed_paths(document)
+
+
+def test_the_direct_part_must_agree_with_the_filed_row():
+    import copy
+
+    document = copy.deepcopy(_exposed_document())
+    row = document["exposure"]["holdings"][0]
+    row["direct_bp"] += 40
+    row["swap_bp"] -= 40  # still sums, but no longer matches what the fund filed
+    assert "exposure.direct_bp" in _failed_paths(document)
+
+
+def test_a_swap_fund_with_real_fund_sleeves_keeps_its_filed_vector():
+    """The view treats a fund position as collateral, so it must not hide a sleeve that is
+    30% of the portfolio: 3,000 bp of registered fund is over the 1,000 bp band."""
+    rows = [
+        _row("Apple Inc", "AAPL", 50_000),
+        _row("Some Equity ETF", None, 300_000, asset_cat="EC", issuer="RF"),
+        _swap("APPLE SWAP", 0, 200_000, ref=APPLE),
+        _row("TREASURY BILL", None, 650_000, asset_cat="DBT", issuer="UST", units="PA"),
+    ]
+    _filing_, _filed, result = _run(rows)
+    assert result.placed == 1
+    assert result.withheld == "fund_positions_over_band" and result.block is None
+
+
+# --- the fund page -----------------------------------------------------------
+
+
+def test_the_fund_page_shows_the_exposure_and_says_what_it_is():
+    from pipeline import fund_pages
+
+    document = _exposed_document()
+    html = fund_pages.render_page(document, issuer_funds=[])
+    # Apple 20.00% and Alphabet 30.00%, not the 5.00% each the filed shares are.
+    assert "20.00%" in html and "30.00%" in html
+    assert "3 total return swaps" in html
+    assert "counted at their notional value" in html
+    # direct 500 + 500 = 10.00% shares; swap 1,500 + 2,500 = 40.00%; T-bills 90.80% backing them
+    assert "<strong>10.00%</strong> of the fund is shares" in html
+    assert "<strong>40.00%</strong> is exposure through swaps" in html
+    assert "A further 90.80% is Treasury bills and cash" in html
+
+
+def test_a_fund_without_exposure_renders_exactly_as_before():
+    from pipeline import fund_pages
+
+    document = fixtures.sample_document()
+    assert artifact.exposure_view(document) is document
+    assert "total return swap" not in fund_pages.render_page(document, issuer_funds=[])
+
+
+# --- through the real builder and the real validator --------------------------
+
+
+def _built(monkeypatch, rows):
+    from types import SimpleNamespace
+
+    from pipeline import build, universe
+
+    filing = _filing(rows)
+    found = SimpleNamespace(
+        filing=filing,
+        filing_date="2026-08-28",
+        report_date="2026-06-30",
+        source_url="https://www.sec.gov/Archives/edgar/data/1/000000000026000009/primary_doc.xml",
+    )
+    monkeypatch.setattr(build.filings, "latest", lambda ref: found)
+    ref = universe.FundRef(
+        ticker="SWAP", cik="1", series_id="S000000009", resolved_by="test"
+    )
+    return build.build_fund(ref, fixtures.sample_index())
+
+
+def test_the_builder_publishes_the_view_and_the_whole_document_validates(monkeypatch, capsys):
+    from pipeline.validate import Report, _check_fund
+
+    built = _built(monkeypatch, _base_rows())
+    document = built.document
+    assert "exposure" in document and built.stats["exposure"]["published"] is True
+    assert built.stats["exposure"]["placed"] == 3
+    rows = {r["ticker"]: r["weight_bp"] for r in document["exposure"]["holdings"]}
+    assert rows == {"GOOGL": 3000, "AAPL": 2000}
+    # The filed vector is exactly what it was: Apple is the 5% the fund owns.
+    filed = {r["ticker"]: r["weight_bp"] for r in document["holdings"] if r["company_id"]}
+    assert filed == {"AAPL": 500, "GOOGL": 500}
+    keys = list(document)
+    assert keys.index("exposure") == keys.index("warnings") - 1
+    report = Report()
+    _check_fund(document, report)
+    assert report.failures == 0, capsys.readouterr().out
+
+
+def test_a_fund_with_no_swap_gets_no_exposure_key_and_no_stat_noise(monkeypatch):
+    built = _built(
+        monkeypatch,
+        [
+            _row("Apple Inc", "AAPL", 500_000),
+            _row("Alphabet Inc.", "GOOGL", 500_000),
+        ],
+    )
+    assert "exposure" not in built.document
+    assert built.stats["exposure"] == {
+        "placed": 0, "unplaced": 0, "reasons": {}, "withheld": None, "published": False,
+    }
+
+
+# --- the release: reverse index, benchmark rollup and the release validator -----
+
+
+def test_the_reverse_index_and_the_release_validator_use_the_exposure_view(tmp_path, capsys):
+    from tests.conftest import company_records
+    from pipeline import validate
+
+    document = _exposed_document()
+    release = fixtures.write_release(tmp_path, [document])
+    records = company_records(release)
+    held = {
+        row["name"]: dict(row["funds"]) for row in records.values()
+    }
+    # Apple is 20.00% of this fund for anyone asking "who holds Apple", not the filed 5.00%.
+    assert held["Apple Inc"]["TEST"] == 2000
+    failures = validate.validate(release)
+    assert failures == 0, capsys.readouterr().out

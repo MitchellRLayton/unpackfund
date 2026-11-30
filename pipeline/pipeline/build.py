@@ -54,6 +54,7 @@ from . import (
     companies,
     company_countries,
     discovery,
+    exposure,
     fees,
     figi,
     filings,
@@ -577,6 +578,30 @@ def build_fund(
     document = _with_net_assets(document, _net_assets_usd(filing.net_assets))
     payload = artifact.canonical_bytes(document)
 
+    # The exposure view (ADR-0032): derived from the same rows, never replacing them. Optional
+    # by design, so a view that would push the document over the size budget is dropped and
+    # counted rather than failing a fund that publishes fine without it.
+    swaps = exposure.build(
+        investable,
+        vector,
+        index,
+        basis,
+        lag_days=lag_days,
+        identity=identity,
+        issuers=issuers,
+        fund_leis=fund_leis,
+        security_map=security_map,
+        share_map=share_map,
+    )
+    exposure_dropped_for_size = False
+    if swaps.block is not None:
+        with_view = artifact.with_exposure(document, swaps.block)
+        with_view_payload = artifact.canonical_bytes(with_view)
+        if len(with_view_payload) <= MAX_FUND_BYTES:
+            document, payload = with_view, with_view_payload
+        else:
+            exposure_dropped_for_size = True
+
     # Gate 3 — the size budget the plan promises the browser.
     if len(payload) > MAX_FUND_BYTES:
         raise GateError(
@@ -608,6 +633,16 @@ def build_fund(
         # needs the split to see the universe, and naming the test is how the
         # pre-ADR [open] stays visible instead of looking settled.
         "etf": is_etf,
+        # ADR-0032: what the single-name swap rule did to this fund. All zero for the
+        # overwhelming majority of funds; ``reasons`` names why a candidate stayed unplaced.
+        "exposure": {
+            "placed": swaps.placed,
+            "unplaced": swaps.unplaced,
+            "reasons": dict(swaps.reasons),
+            "withheld": swaps.withheld
+            or ("document_over_budget" if exposure_dropped_for_size else None),
+            "published": "exposure" in document,
+        },
         "seconds": round(time.monotonic() - started, 3),
     }
     return FundBuild(
@@ -1431,7 +1466,32 @@ def build_release(
     cat_totals: dict[str, int] = {}
     documents: list[dict] = []
     summary_funds: list[dict] = []
+    # ADR-0032: how many funds publish the exposure view, and why a candidate swap stayed
+    # unplaced — the release's own account of what the rule did, so a number that moved
+    # because of it can be found without diffing every fund.
+    exposure_summary: dict = {
+        "funds_published": 0,
+        "funds_withheld": {},
+        "swap_rows_placed": 0,
+        "swap_rows_unplaced": 0,
+        "unplaced_reasons": {},
+        "tickers": [],
+    }
     for build in builds:
+        swap_stats = build.stats.get("exposure") or {}
+        if swap_stats.get("published"):
+            exposure_summary["funds_published"] += 1
+            exposure_summary["tickers"].append(build.ticker)
+        if swap_stats.get("withheld"):
+            exposure_summary["funds_withheld"][swap_stats["withheld"]] = (
+                exposure_summary["funds_withheld"].get(swap_stats["withheld"], 0) + 1
+            )
+        exposure_summary["swap_rows_placed"] += int(swap_stats.get("placed") or 0)
+        exposure_summary["swap_rows_unplaced"] += int(swap_stats.get("unplaced") or 0)
+        for reason, count in (swap_stats.get("reasons") or {}).items():
+            exposure_summary["unplaced_reasons"][reason] = (
+                exposure_summary["unplaced_reasons"].get(reason, 0) + int(count)
+            )
         rel_path = f"funds/{build.ticker}.json"
         (release_dir / rel_path).write_bytes(build.payload)
         documents.append(build.document)
@@ -1736,6 +1796,7 @@ def build_release(
         "identity_namespaces": document.get("identity_namespaces"),
         "coverage_histogram": document["coverage_histogram"],
         "lookthrough": lookthrough_stats,
+        "exposure": exposure_summary,
         "manifest_bytes": len(payload),
         "manifest_sha256": artifact.sha256_hex(payload),
         "release_object_bytes": browser_objects["release_bytes"],

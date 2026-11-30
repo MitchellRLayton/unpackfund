@@ -12,7 +12,7 @@ import math
 import subprocess
 from typing import Any
 
-from .artifact import SCHEMA_VERSION, sha256_hex, utc_now_iso
+from .artifact import SCHEMA_VERSION, company_rows, sha256_hex, utc_now_iso
 from . import classify
 from .classify import looks_like_etf
 
@@ -116,7 +116,10 @@ def build_manifest(
     cannot otherwise see that 90% of one fund's weight came from the weaker rung.
     """
     companies = {
-        row["company_id"] for fund in funds for row in fund["holdings"] if row["company_id"]
+        row["company_id"]
+        for fund in funds
+        for row in company_rows(fund)
+        if row["company_id"]
     }
     if etf_count is None:
         # Derived here rather than passed in: the count is a property of the

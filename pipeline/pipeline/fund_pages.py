@@ -85,7 +85,7 @@ from pathlib import Path
 from . import classification_generated, pending
 from . import fees as fees_mod
 from . import sizes
-from .artifact import sha256_hex
+from .artifact import exposure_view, sha256_hex
 from .paths import REPO_ROOT
 from .style import Style
 from .style_overrides import resolve
@@ -1417,6 +1417,34 @@ def site_footer(source: str) -> str:
     )
 
 
+def _swap_exposure_note(fund: dict) -> str:
+    """The sentence that says a page's weights include swaps, or ``""`` for any other fund.
+
+    A number without its basis is what this site exists not to print: the weights on a swap
+    fund's page are not what its filing lists on the holdings schedule, so the page says what
+    they are, how much of the fund is shares and how much is contracts, and where the rest went.
+    """
+    block = fund.get("exposure")
+    if not (isinstance(block, dict) and block.get("holdings")):
+        return ""
+    rows = block["holdings"]
+    swap_bp = sum(int(row.get("swap_bp") or 0) for row in rows)
+    direct_bp = sum(int(row.get("direct_bp") or 0) for row in rows)
+    placed = int(block.get("swap_rows_placed") or 0)
+    collateral = int(block.get("collateral_bp") or 0)
+    parts = [
+        f"Weights include <strong>{_plural(placed, 'total return swap')}</strong>, counted at "
+        f"their notional value: <strong>{pct(direct_bp)}</strong> of the fund is shares and "
+        f"<strong>{pct(swap_bp)}</strong> is exposure through swaps.",
+    ]
+    if collateral:
+        parts.append(
+            f"A further {pct(collateral)} is Treasury bills and cash that back the swaps, and "
+            "is not shown as a holding."
+        )
+    return '<p class="answer__note">' + " ".join(parts) + "</p>"
+
+
 def render_page(
     fund: dict,
     *,
@@ -1440,6 +1468,10 @@ def render_page(
     every release, so the value cannot go stale between a data change and a deploy —
     which is exactly why the React shell reads it at runtime instead.
     """
+    # ADR-0032: a fund held partly through total return swaps is shown at its exposure. One
+    # substitution at the top, so every section of the page reads the same vector.
+    swap_note = _swap_exposure_note(fund)
+    fund = exposure_view(fund)
     ticker = _esc(fund["ticker"])
     raw_name = fund["name"]
     name = _esc(raw_name)
@@ -1531,7 +1563,7 @@ def render_page(
     ]
     if lag is not None:
         note_parts.append(f"{days(lag)} later")
-    answer_note = '<p class="answer__note">' + " · ".join(note_parts) + ".</p>"
+    answer_note = '<p class="answer__note">' + " · ".join(note_parts) + ".</p>" + swap_note
 
     # The holdings table. The row's left edge is the market tier and the two-letter
     # code beside the company prints the same fact in text; the caption says so,

@@ -24,6 +24,7 @@
  * number on screen.
  */
 
+import { applyExposure } from "./exposure";
 import {
   RELEASE_SCHEMA_VERSION,
   SCHEMA_VERSION,
@@ -404,7 +405,7 @@ export async function loadFund(
       `expected ${entry.sha256.slice(0, 12)}…, received ${digest.slice(0, 12)}… (${bytes.byteLength} B, release says ${entry.bytes} B).`,
     );
   }
-  return assertFund(parseJson(bytes, `${ticker} artifact`), ticker);
+  return applyExposure(assertFund(parseJson(bytes, `${ticker} artifact`), ticker));
 }
 
 /** Load several funds, keeping the portfolio's order. */
