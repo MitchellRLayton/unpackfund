@@ -186,6 +186,39 @@ def test_a_job_with_no_data_is_no_match_and_a_short_response_is_an_error():
         figi.answers_from_payload([], [ISIN_A], TODAY)
 
 
+@pytest.mark.parametrize(
+    "first_rec",
+    [
+        record(type2="Warrant"),
+        record(sector="Corp"),
+        record(figi_value=None),
+        {"figi": None, "shareClassFIGI": FIGI_A, "marketSector": "Equity", "securityType2": "Common Stock"},
+    ],
+)
+def test_multiple_records_pick_later_accepted_equity_over_earlier_rejected(first_rec):
+    accepted_rec = record(figi_value=FIGI_B, type2="Depositary Receipt")
+    got = figi.answers_from_payload([{"data": [first_rec, accepted_rec]}], [ISIN_A], TODAY)[ISIN_A]
+    assert got.status == figi.STATUS_OK
+    assert got.accepted()
+    assert got.share_class_figi == FIGI_B
+    assert got.security_type2 == "Depositary Receipt"
+
+
+def test_multiple_records_with_no_accepted_match_keep_first_figi_record():
+    payload = [{"data": [record(figi_value=FIGI_A, type2="Mutual Fund"), record(figi_value=FIGI_B, sector="Corp")]}]
+    got = figi.answers_from_payload(payload, [ISIN_A], TODAY)[ISIN_A]
+    assert got.status == figi.STATUS_OK
+    assert not got.accepted()
+    assert got.share_class_figi == FIGI_A
+    assert got.security_type2 == "Mutual Fund"
+
+
+def test_multiple_records_with_no_truthy_figi_are_no_match():
+    payload = [{"data": [{"shareClassFIGI": FIGI_A}, {"figi": "", "shareClassFIGI": FIGI_B}]}]
+    got = figi.answers_from_payload(payload, [ISIN_A], TODAY)[ISIN_A]
+    assert got.status == figi.STATUS_NO_MATCH
+
+
 # --- the cache file ----------------------------------------------------------
 
 
