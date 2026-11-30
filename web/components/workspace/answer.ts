@@ -140,6 +140,8 @@ export type AnswerInput =
       provider?: Provider;
       /** Release stamp (`YYYY-MM-DD.N`) used for effective-dated market tiers. */
       asOf?: string;
+      /** Precomputed highest pairwise fund overlap so summary and strip do not repeat the O(F^2 * H) scan. */
+      topOverlap?: FundOverlap | null;
     };
 
 const text = (value: string): AnswerPart => ({ text: value });
@@ -278,7 +280,7 @@ export function marketSplit(
 /** Sentences 1–4 for a portfolio the ledger has actually produced. */
 function readySentences(
   ledger: Ledger,
-  funds: readonly FundDocument[],
+  overlap: FundOverlap | null,
   contested: Record<string, string>,
   provider: Provider,
   asOf?: string,
@@ -415,10 +417,6 @@ function readySentences(
   }
 
   // 4. The highest pairwise overlap, when it is worth a sentence.
-  const contributing = funds.filter((fund) =>
-    ledger.funds.some((entry) => entry.ticker === fund.ticker),
-  );
-  const overlap = highestOverlap(contributing);
   if (overlap !== null && overlap.shared >= OVERLAP_NOTABLE) {
     sentences.push({
       parts: [
@@ -522,7 +520,7 @@ export function topTenFact(ledger: Ledger): AnswerHighlight | null {
 
 function readyHighlights(
   ledger: Ledger,
-  funds: readonly FundDocument[],
+  overlap: FundOverlap | null,
   contested: Record<string, string>,
   provider: Provider,
   asOf?: string,
@@ -581,10 +579,6 @@ function readyHighlights(
   }
 
   // 4. The highest pairwise overlap, on the same threshold the sentence uses.
-  const contributing = funds.filter((fund) =>
-    ledger.funds.some((entry) => entry.ticker === fund.ticker),
-  );
-  const overlap = highestOverlap(contributing);
   if (overlap !== null && overlap.shared >= OVERLAP_NOTABLE) {
     rows.push({
       label: "Overlap",
@@ -764,18 +758,20 @@ export function buildAnswer(input: AnswerInput): Answer {
       // weight under the same convention, or the page contradicts itself.
       const contested = input.contested ?? {};
       const provider = input.provider ?? DEFAULT_PROVIDER;
+      const overlap =
+        input.topOverlap !== undefined
+          ? input.topOverlap
+          : highestOverlap(
+              input.funds.filter((fund) =>
+                input.ledger.funds.some((entry) => entry.ticker === fund.ticker),
+              ),
+            );
       return {
-        sentences: readySentences(
-          input.ledger,
-          input.funds,
-          contested,
-          provider,
-          input.asOf,
-        ),
+        sentences: readySentences(input.ledger, overlap, contested, provider, input.asOf),
         note: readyNote(input.ledger),
         highlights: readyHighlights(
           input.ledger,
-          input.funds,
+          overlap,
           contested,
           provider,
           input.asOf,

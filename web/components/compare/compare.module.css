@@ -75,6 +75,12 @@
   color: var(--graphite);
 }
 
+.asOf {
+  font-size: var(--text-12);
+  color: var(--graphite);
+  white-space: nowrap;
+}
+
 /* The amount field is deliberately shorter than `.field__input`: it sits inside a
  * row that already has a ticker, a name and two buttons, and a 2.5rem-tall input
  * there would set the row's height from the form rather than from its numbers. */

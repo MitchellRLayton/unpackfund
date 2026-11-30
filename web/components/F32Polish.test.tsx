@@ -72,12 +72,14 @@ describe("F32 polish: touch tips, combobox ARIA, and retry error notices", () =>
     expect(screen.getByRole("tooltip").textContent).toBe("Lives only in this link.");
   });
 
-  it("shows an error alert with Try again and combobox ARIA inside SearchPalette", () => {
+  it("shows an error alert with Try again and combobox ARIA inside SearchPalette", async () => {
     h.releaseError = true;
     render(<SearchPalette />);
     fireEvent.click(screen.getByRole("button", { name: /Search/ }));
 
-    const input = screen.getByRole("combobox", { name: "Search funds and companies" });
+    const input = await screen.findByRole("combobox", {
+      name: "Search funds and companies",
+    });
     expect(input.getAttribute("aria-controls")).toBe("site-search-results");
     expect(screen.getByRole("alert").textContent).toContain(
       "Could not reach the data host.",

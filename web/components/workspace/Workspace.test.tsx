@@ -83,6 +83,8 @@ vi.mock("@/lib/use-release", () => ({
     error: null,
   }),
   useCatalogue: () => ({ status: "idle", data: null, error: null }),
+  useCompanyIndex: () => ({ status: "idle", data: null, error: null }),
+  useCompanySizes: () => ({ status: "idle", data: null, error: null }),
   useCompany: () => ({ status: "loading", data: null, error: null }),
   useFunds: () => ({ funds: EXAMPLE_FUNDS, pending: [], error: null }),
   useBenchmark: () => ({ status: "idle", data: null, error: null }),

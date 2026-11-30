@@ -103,6 +103,7 @@ vi.mock("@/lib/use-release", () => ({
     data: { companies: COUNTRIES, contested: {} },
     error: null,
   }),
+  useCompanySizes: () => ({ status: "idle", data: null, error: null }),
 }));
 
 afterEach(cleanup);
@@ -557,5 +558,23 @@ describe("the order of a mix", () => {
       "Weight of VOO in Mix A, in percent",
       "Weight of AVUV in Mix A, in percent",
     ]);
+  });
+
+  it("shows each fund's reporting date beside its name inside Mix A and Mix B", () => {
+    h.holdings.VTI = [["c_0000000001", "Co 1", "CO1", 10_000]];
+    h.holdings.VOO = [["c_0000000001", "Co 1", "CO1", 10_000]];
+    writeComparison(
+      [{ ticker: "VTI", weight_bp: 10_000 }],
+      [{ ticker: "VOO", weight_bp: 10_000 }],
+    );
+
+    render(<CompareSurface />);
+
+    expect(
+      within(screen.getByRole("region", { name: "Mix A" })).getByText("Aug 31, 2026"),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Mix B" })).getByText("Jun 30, 2026"),
+    ).toBeTruthy();
   });
 });

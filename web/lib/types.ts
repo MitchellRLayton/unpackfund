@@ -83,6 +83,12 @@ export interface ReleaseDescriptor {
        * (`data-contract-and-release` §8).
        */
       shards?: ObjectDescriptor;
+      /**
+       * Zone-percentile size buckets (`companies/sizes.json`). Optional: not present on
+       * older releases or builds with size buckets disabled, so its absence simply hides
+       * the size split without raising an error.
+       */
+      sizes?: ObjectDescriptor;
     };
     /**
      * Share-class tickers, optional because a release built before the alias map
@@ -281,6 +287,28 @@ export interface CompanyShardDocument {
   as_of: string;
   shard: string;
   companies: Record<string, CompanyShardEntry>;
+}
+
+export type SizeBand = "giant" | "large" | "mid" | "small" | "micro";
+
+export interface CompanySizeEntry {
+  band: SizeBand;
+  basis: "ranked" | "below_index";
+  pct?: number;
+  zone: string;
+}
+
+/**
+ * `releases/{as_of}/companies/sizes.json` — zone-percentile size buckets per company.
+ */
+export interface CompanySizes {
+  schema_version: number;
+  kind: "sizes";
+  as_of: string;
+  method: string;
+  bands: SizeBand[];
+  band_labels: Record<SizeBand, string>;
+  caps: Record<string, CompanySizeEntry>;
 }
 
 /**

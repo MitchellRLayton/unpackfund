@@ -38,7 +38,7 @@ import type { Provider } from "@/lib/country-tier";
 import type { WorkspaceModel } from "@/lib/use-workspace";
 import type { Lens } from "@/lib/view-fragment";
 
-import { highestOverlap, marketSplit } from "./answer";
+import { highestOverlap, marketSplit, type FundOverlap } from "./answer";
 import { LENS_TABS } from "./types";
 
 /** `55.6%` → `56%`: the compact form, for a tab too narrow for a decimal. */
@@ -107,7 +107,11 @@ function sentenceOf(
  * read (numbers absent, the tabs still clickable so the reader can look at a lens while
  * it fills), and a finished ledger.
  */
-export function buildMetrics(model: WorkspaceModel, provider: Provider): LensMetric[] {
+export function buildMetrics(
+  model: WorkspaceModel,
+  provider: Provider,
+  precomputedOverlap?: FundOverlap | null,
+): LensMetric[] {
   const ledger = model.ledger;
   const empty = !model.hasEntries;
   const loading = !empty && ledger === null;
@@ -263,10 +267,14 @@ export function buildMetrics(model: WorkspaceModel, provider: Provider): LensMet
   });
 
   // 4. Overlap — the highest pairwise share, and the pair it belongs to.
-  const contributing = model.funds.filter((fund) =>
-    ledger.funds.some((entry) => entry.ticker === fund.ticker),
-  );
-  const overlap = highestOverlap(contributing);
+  const overlap =
+    precomputedOverlap !== undefined
+      ? precomputedOverlap
+      : highestOverlap(
+          model.funds.filter((fund) =>
+            ledger.funds.some((entry) => entry.ticker === fund.ticker),
+          ),
+        );
   if (overlap !== null) {
     const shared = formatPct1(overlap.shared);
     const sub = `${overlap.a} ↔ ${overlap.b}`;

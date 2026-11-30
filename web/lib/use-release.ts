@@ -18,6 +18,7 @@ import {
   loadCompany,
   loadCompanyCountries,
   loadCompanyIndex,
+  loadCompanySizes,
   loadFund,
   loadRelease,
   loadTickers,
@@ -28,6 +29,7 @@ import type {
   CompanyCountryMaps,
   CompanyIndex,
   CompanyShard,
+  CompanySizes,
   FundDocument,
   ReleaseDescriptor,
 } from "./types";
@@ -425,6 +427,39 @@ export function useCompanyIndex(
       .then((index) => {
         if (cancelled) return;
         setAnswer({ key, state: { status: "ready", data: index, error: null } });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setAnswer({ key, state: { status: "error", data: null, error: toError(error) } });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [release, key]);
+
+  if (!key || answer?.key !== key) {
+    return { status: "loading", data: null, error: null };
+  }
+  return answer.state;
+}
+
+export function useCompanySizes(
+  release: ReleaseDescriptor | null,
+  attempt = 0,
+): LoadState<CompanySizes | null> {
+  const key = release ? `${release.as_of}:${attempt}` : null;
+  const [answer, setAnswer] = useState<{
+    key: string;
+    state: LoadState<CompanySizes | null>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!release || !key) return;
+    let cancelled = false;
+    loadCompanySizes(release)
+      .then((sizes) => {
+        if (cancelled) return;
+        setAnswer({ key, state: { status: "ready", data: sizes, error: null } });
       })
       .catch((error: unknown) => {
         if (cancelled) return;

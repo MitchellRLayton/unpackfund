@@ -1,7 +1,13 @@
 "use client";
 
 import { displayName } from "@/lib/provider-name";
-import { coverageBand, coverageChip, formatCount, formatWeightBp } from "@/lib/format";
+import {
+  coverageBand,
+  coverageChip,
+  formatCount,
+  formatDateLong,
+  formatWeightBp,
+} from "@/lib/format";
 import { MAX_HOLDINGS, type Tally } from "@/lib/holdings";
 import type { Catalogue, FundWeight, ReleaseDescriptor } from "@/lib/types";
 import type { LoadState } from "@/lib/use-release";
@@ -30,6 +36,7 @@ export function MixColumn({
   tally,
   names,
   coverage,
+  asOfs,
   present,
   catalog,
   release,
@@ -49,6 +56,7 @@ export function MixColumn({
   tally: Tally;
   names: Map<string, string>;
   coverage: Map<string, number>;
+  asOfs?: Map<string, string>;
   present: string[];
   catalog: string[];
   release: LoadState<ReleaseDescriptor>;
@@ -111,12 +119,16 @@ export function MixColumn({
             {entries.map((entry) => {
               const coveragePct = coverage.get(entry.ticker);
               const band = coveragePct === undefined ? "full" : coverageBand(coveragePct);
+              const asOf = asOfs?.get(entry.ticker);
               return (
                 <li key={entry.ticker} className={styles.holding}>
                   <span className={`mono ${styles.ticker}`}>{entry.ticker}</span>
                   <span className={styles.fundName}>
                     {displayName(names.get(entry.ticker) ?? "")}
                   </span>
+                  {asOf ? (
+                    <span className={styles.asOf}>{formatDateLong(asOf)}</span>
+                  ) : null}
                   {band !== "full" && coveragePct !== undefined ? (
                     <span
                       className={

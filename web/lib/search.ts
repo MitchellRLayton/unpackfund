@@ -115,6 +115,45 @@ function sortHits(hits: SearchHit[]): SearchHit[] {
   );
 }
 
+/** Rank operating-company direct stock tickers for holdings autocomplete (`limit` <= 6). */
+export function rankStocks(
+  query: string,
+  index: CompanyIndex | null,
+  limit = 6,
+): SearchHit[] {
+  const q = normalise(query);
+  if (!q || !index) return [];
+
+  const byTicker = new Map<string, SearchHit & { holders: number }>();
+  for (const [id, name, ticker, holders] of index.companies) {
+    if (!ticker || !id.startsWith("c_")) continue;
+    const upper = ticker.trim().toUpperCase();
+    if (!upper) continue;
+    const points = score(q, upper, name);
+    if (points === 0) continue;
+    const existing = byTicker.get(upper);
+    if (
+      !existing ||
+      points > existing.score ||
+      (points === existing.score && holders > existing.holders)
+    ) {
+      byTicker.set(upper, {
+        kind: "company",
+        id: upper,
+        label: upper,
+        detail: name,
+        href: `/companies/${id}/`,
+        score: points,
+        holders,
+      });
+    }
+  }
+
+  return sortHits(
+    [...byTicker.values()].map(({ holders: _holders, ...hit }) => hit),
+  ).slice(0, limit);
+}
+
 /**
  * Both kinds in one list, funds first on a tie.
  *

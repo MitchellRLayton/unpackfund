@@ -43,7 +43,7 @@ import { CompanyDetail } from "@/components/company/CompanyDetail";
 import type { CompanyRow } from "@/components/company/company-rows";
 
 import { ActionsRow } from "./ActionsRow";
-import { buildAnswer, type Answer, type AnswerInput } from "./answer";
+import { buildAnswer, highestOverlap, type Answer, type AnswerInput } from "./answer";
 import { buildMetrics } from "./metrics";
 import { EmptyState } from "./EmptyState";
 import { HoldingsChips, HoldingsCompact, HoldingsPane } from "./HoldingsPane";
@@ -140,6 +140,12 @@ export function Workspace() {
     if (then) window.requestAnimationFrame(then);
   }, []);
 
+  const topOverlap = useMemo(() => {
+    if (!model.ledger) return null;
+    const active = new Set(model.ledger.funds.map((entry) => entry.ticker));
+    return highestOverlap(model.funds.filter((fund) => active.has(fund.ticker)));
+  }, [model.ledger, model.funds]);
+
   const answer = useMemo<Answer>(() => {
     if (!hasEntries) return buildAnswer({ kind: "empty" });
     if (!model.complete) {
@@ -166,6 +172,7 @@ export function Workspace() {
       contested: model.contested,
       provider,
       asOf: model.releaseAsOf ?? undefined,
+      topOverlap,
     });
   }, [
     hasEntries,
@@ -180,9 +187,13 @@ export function Workspace() {
     model.contested,
     model.releaseAsOf,
     provider,
+    topOverlap,
   ]);
 
-  const metrics = useMemo(() => buildMetrics(model, provider), [model, provider]);
+  const metrics = useMemo(
+    () => buildMetrics(model, provider, topOverlap),
+    [model, provider, topOverlap],
+  );
 
   const companyRows = useMemo<CompanyRow[]>(
     () =>
