@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { formatCount, formatDateLong, formatShare } from "@/lib/format";
 import { encodeComparison } from "@/lib/fragment";
@@ -22,6 +23,7 @@ import { useComparison, type Side } from "@/lib/use-comparison";
 import { InfoTip } from "@/components/feedback/InfoTip";
 import { useProvider } from "@/components/lenses/provider-preference";
 import { Term } from "@/components/prose/Term";
+import { useTopbarSlot } from "@/components/shell/use-topbar-slot";
 
 import styles from "./compare.module.css";
 import { MarketSplitChart } from "./MarketSplitChart";
@@ -307,26 +309,36 @@ export function CompareSurface() {
     result = <p className="small muted">The overlap is not available.</p>;
   }
 
+  const topbarSlot = useTopbarSlot();
+  const shareActions = (
+    <div className={topbarSlot ? "app-topbar__actions" : styles.headActions}>
+      <button
+        type="button"
+        className={topbarSlot ? "btn btn--sm btn--primary" : "btn btn--primary"}
+        onClick={copyLink}
+      >
+        Share
+      </button>
+      <InfoTip label="Share">
+        Your comparison lives only in this link. Nothing is saved.
+      </InfoTip>
+      <span className={styles.copyStatus} role="status">
+        {copyState === "copied"
+          ? "Link copied. Your comparison lives only in this link."
+          : copyState === "failed"
+            ? "Copy failed — the address bar holds the same link."
+            : ""}
+      </span>
+    </div>
+  );
+
   return (
     <div className="stack stack--loose">
+      {topbarSlot ? createPortal(shareActions, topbarSlot) : null}
       <header className="stack stack--tight">
         <div className={styles.head}>
           <h1 className="title">Compare two mixes</h1>
-          <div className={styles.headActions}>
-            <button type="button" className="btn btn--primary" onClick={copyLink}>
-              Share
-            </button>
-            <InfoTip label="Share">
-              Your comparison lives only in this link. Nothing is saved.
-            </InfoTip>
-            <span className={styles.copyStatus} role="status">
-              {copyState === "copied"
-                ? "Link copied. Your comparison lives only in this link."
-                : copyState === "failed"
-                  ? "Copy failed — the address bar holds the same link."
-                  : ""}
-            </span>
-          </div>
+          {topbarSlot ? null : shareActions}
         </div>
         <p className="lede">See which companies two mixes of funds share.</p>
       </header>

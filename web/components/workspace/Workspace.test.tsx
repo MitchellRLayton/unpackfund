@@ -1388,4 +1388,37 @@ describe("Workspace — a clean paste that totals 100% submits itself", () => {
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("tablist", { name: "Lenses" })).toBeNull();
   });
+
+  it("shows Try again buttons on release and fund fetch errors and keeps LensTabs Label-in-Name", () => {
+    const retryRelease = vi.fn();
+    const retryFunds = vi.fn();
+    const { rerender } = renderWorkspace({
+      entries: ENTRIES,
+      ledger: LEDGER,
+    });
+    for (const tab of within(
+      screen.getByRole("tablist", { name: "Lenses" }),
+    ).getAllByRole("tab")) {
+      expect(tab.hasAttribute("aria-label")).toBe(false);
+    }
+
+    state.model = {
+      ...makeModel({ entries: ENTRIES, ledger: LEDGER }),
+      release: {
+        status: "error",
+        data: null,
+        error: { message: "Network timeout", detail: "R2 unreachable", kind: "network" },
+      },
+      fundsError: { message: "Fund load failed", detail: "VTI failed" },
+      retryRelease,
+      retryFunds,
+    } as typeof state.model;
+    rerender(<Workspace />);
+    const retryButtons = screen.getAllByRole("button", { name: "Try again" });
+    expect(retryButtons).toHaveLength(2);
+    fireEvent.click(retryButtons[0]!);
+    fireEvent.click(retryButtons[1]!);
+    expect(retryRelease).toHaveBeenCalledTimes(1);
+    expect(retryFunds).toHaveBeenCalledTimes(1);
+  });
 });

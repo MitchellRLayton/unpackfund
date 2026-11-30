@@ -20,14 +20,40 @@ import { coverageBand, coverageChip } from "@/lib/format";
 import type { WorkspaceModel } from "@/lib/use-workspace";
 import styles from "./lens-chrome.module.css";
 
-/** Loading and empty states: say what the lens is waiting for, in plain words. */
-export function LensState({ title, body }: { title: string; body: string }) {
+/** Loading, empty, and error states: say what happened, in plain words. */
+export function LensState({
+  title,
+  body,
+  tone = "status",
+  action,
+}: {
+  title: string;
+  body: string;
+  tone?: "status" | "alert";
+  action?: ReactNode;
+}) {
+  if (tone === "alert") {
+    return (
+      <div className="notice notice--alert" role="alert">
+        <div>
+          {title ? (
+            <p>
+              <strong>{title}</strong>
+            </p>
+          ) : null}
+          <p className="small muted">{body}</p>
+          {action ? <p className="small">{action}</p> : null}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="empty" role="status">
       {/* A one-line state has no heading: P-E-10 is "Loading data…" and nothing else. An
        * empty <p> here would be a blank row with the body pushed below it. */}
       {title ? <p className="empty__title">{title}</p> : null}
       <p className="muted small">{body}</p>
+      {action ? <p className="small">{action}</p> : null}
     </div>
   );
 }

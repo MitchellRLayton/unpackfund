@@ -718,18 +718,18 @@ def test_the_page_links_no_fund_route_that_is_not_a_generated_page():
 def test_the_page_carries_the_not_advice_line_and_the_sec_attribution():
     page = render(fund())
     text = flat(page)
-    assert "<strong>Not investment advice.</strong>" in page
-    assert "It is not a recommendation to buy, hold or sell anything" in text
-    assert "not a registered investment adviser" in text
-    assert '<a href="/disclaimer/">Read the full disclaimer</a>' in page
+    assert "Not investment advice" in text
+    assert "Holdings from SEC Form N-PORT" in text
+    assert "Not affiliated with or endorsed by the SEC or any fund issuer" in text
+    assert '<a href="/disclaimer/">Disclaimer</a>' in page
     assert "60 to 150 days" in text
-    assert "Verify anything that matters" in text
-    assert "Source: SEC EDGAR (Form N-PORT)" in text
-    assert "No SEC seal or logo is used" in text
-    assert "not affiliated with any fund issuer" in text
+    assert "Form N-PORT on SEC EDGAR" in text
     for href in ("/methodology/", "/about/", "/glossary/", "/disclaimer/",
                  "/privacy/", "/terms/"):
         assert f'href="{href}"' in page
+    assert 'aria-label="Legal and about"' in page
+    assert 'aria-label="On this page"' in page
+    assert 'tabindex="0" role="region"' in page
 
 
 def _nav_structure(page: str) -> list[dict]:
@@ -966,7 +966,7 @@ def test_a_fee_prints_two_decimals_and_more_only_where_the_filing_gives_them(val
 def test_a_page_of_a_release_without_fees_has_no_fees_section():
     page = render(fund(fees=FEES_BLOCK), countries=COUNTRIES)
     assert "fees-heading" not in page and ">Fees<" not in page
-    assert "prospectus filings" not in page and "Source: SEC EDGAR (Form N-PORT)" in page
+    assert "prospectus filings" not in page and "Holdings from SEC Form N-PORT" in page
 
 
 def test_a_stated_net_is_the_headline_and_the_gross_sits_in_before_waivers():
@@ -980,7 +980,7 @@ def test_a_stated_net_is_the_headline_and_the_gross_sits_in_before_waivers():
     assert '<td class="num">—</td>' in own
     assert "Apr 29, 2026" in other
     assert f'<a href="{_FILING}" rel="nofollow noopener">485BPOS on SEC EDGAR</a>' in other
-    assert "Source: SEC EDGAR (Form N-PORT and prospectus filings)" in render(
+    assert "Holdings from SEC Form N-PORT and prospectus filings" in render(
         fund(fees=FEES_BLOCK), fees_read=True
     )
 
@@ -1871,3 +1871,15 @@ def test_fund_pages_market_split_honours_release_as_of_transitions():
     after = fund_pages.market_split(rows, countries, as_of="2027-06-01.1")
     assert [seg.key for seg in before.segments] == ["EM"]
     assert [seg.key for seg in after.segments] == ["DM"]
+
+
+def test_fund_pages_topbar_jumps_actions_sitemap_and_keyboard_table_regions():
+    assert "/glossary/" in fund_pages.APP_ROUTES
+    page = render(fund(fees=FEES_BLOCK), fees_read=True)
+    assert '<p class="app-topbar__title">Funds · AVUV</p>' in page
+    assert '<nav class="doc-jumps" aria-label="On this page">' in page
+    for href in ("#holdings-heading", "#concentration-heading", "#market-heading", "#fees-heading", "#coverage-heading", "#provenance-heading"):
+        assert f'href="{href}"' in page
+    assert '<div class="doc-topbar-actions">' in page
+    assert ">Add</a>" in page and ">Compare</a>" in page
+    assert 'class="table-wrap" tabindex="0" role="region"' in page

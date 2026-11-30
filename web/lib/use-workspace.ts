@@ -16,7 +16,7 @@
  * exposed.
  */
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { benchmarkFor, benchmarkFromRollup } from "./benchmark";
 import { useBenchmarkPreference } from "./benchmark-preference";
@@ -57,6 +57,10 @@ export interface WorkspaceModel {
   fundsError: { message: string; detail: string } | null;
   securities: SecuritiesState;
   countries: Record<string, string> | null;
+  countriesError?: { message: string; detail: string } | null;
+  retryRelease?: () => void;
+  retryFunds?: () => void;
+  retryCountries?: () => void;
   benchmark: BenchmarkComparison | null;
   /**
    * The style benchmark for this portfolio, when the POC's flag is on and the gate passes
@@ -100,8 +104,11 @@ export function useWorkspace(): WorkspaceModel {
   // string, so it is read before anything loads: the benchmark fetch and the ledger
   // recompute follow the choice. Default VT keeps a plain URL benchmark-free.
   const { benchmark: benchmarkTicker } = useBenchmarkPreference();
+  const [releaseAttempt, setReleaseAttempt] = useState(0);
+  const [fundsAttempt, setFundsAttempt] = useState(0);
+  const [countriesAttempt, setCountriesAttempt] = useState(0);
   const portfolio = usePortfolio();
-  const release = useRelease();
+  const release = useRelease(true, releaseAttempt);
   const releaseData = release.status === "ready" ? release.data : null;
 
   const tickers = useMemo(
@@ -119,7 +126,11 @@ export function useWorkspace(): WorkspaceModel {
     [portfolio.entries],
   );
 
-  const { funds, pending, error: fundsError } = useFunds(releaseData, tickers);
+  const {
+    funds,
+    pending,
+    error: fundsError,
+  } = useFunds(releaseData, tickers, fundsAttempt);
   const securities = useSecurities(releaseData, symbols);
 
   const split = useMemo(
@@ -165,7 +176,10 @@ export function useWorkspace(): WorkspaceModel {
     return document ? benchmarkFor(document) : null;
   }, [funds, benchmarkTicker, compactLoad.data, benchmarkLoad.funds]);
 
-  const countriesLoad = useCountries(releaseData);
+  const countriesLoad = useCountries(releaseData, countriesAttempt);
+  const retryRelease = useCallback(() => setReleaseAttempt((n) => n + 1), []);
+  const retryFunds = useCallback(() => setFundsAttempt((n) => n + 1), []);
+  const retryCountries = useCallback(() => setCountriesAttempt((n) => n + 1), []);
   const {
     ledger,
     error: ledgerError,
@@ -228,6 +242,10 @@ export function useWorkspace(): WorkspaceModel {
     fundsError,
     securities,
     countries: countriesLoad.data?.companies ?? null,
+    countriesError: countriesLoad.status === "error" ? countriesLoad.error : null,
+    retryRelease,
+    retryFunds,
+    retryCountries,
     benchmark,
     ledger,
     ledgerError,

@@ -96,7 +96,7 @@ export function openPasteBox(): void {
 
 /** What the pane is saying under the field: a refusal, a confirmation, or an undo. */
 interface Message {
-  tone: "warn" | "info";
+  tone: "warn" | "info" | "alert";
   title: string;
   body?: string;
   undo?: () => void;
@@ -398,7 +398,8 @@ export function HoldingsPane({
 }) {
   const { portfolio } = model;
   const releaseData = model.release.status === "ready" ? model.release.data : null;
-  const tickers = useTickers(releaseData);
+  const [tickersAttempt, setTickersAttempt] = useState(0);
+  const tickers = useTickers(releaseData, tickersAttempt);
   // The catalogue is the fund-name and issuer index behind the suggestions, and it is
   // a megabyte. It is fetched when the add field is first used, not on page load: the
   // ticker list (113 KB) is what `resolveEntry` needs to decide anything, and this is
@@ -498,6 +499,14 @@ export function HoldingsPane({
    */
   const addTyped = useCallback(
     async (raw: string) => {
+      if (tickers.status === "error") {
+        setMessage({
+          tone: "alert",
+          title: "The fund list could not be read",
+          body: tickers.error.message,
+        });
+        return;
+      }
       if (tickers.status !== "ready") {
         setMessage({
           tone: "info",
@@ -538,7 +547,7 @@ export function HoldingsPane({
           "Set its amount. It arrived at 0.00% so nothing was assumed about your money.",
       });
     },
-    [catalog, model.release, portfolio, present, tickers.status],
+    [catalog, model.release, portfolio, present, tickers],
   );
 
   /**
@@ -553,6 +562,14 @@ export function HoldingsPane({
     const lines = previewPaste(parsePaste(pasteText), mode);
     const usable = lines.filter((line) => !line.problem);
     if (usable.length === 0) return;
+    if (tickers.status === "error") {
+      setMessage({
+        tone: "alert",
+        title: "The fund list could not be read",
+        body: tickers.error.message,
+      });
+      return;
+    }
     if (tickers.status !== "ready") {
       setMessage({
         tone: "info",
@@ -633,7 +650,7 @@ export function HoldingsPane({
     pasteText,
     portfolio,
     present,
-    tickers.status,
+    tickers,
   ]);
 
   /** Give the unallocated remainder to cash, in one write. */
@@ -769,6 +786,25 @@ export function HoldingsPane({
       </div>
 
       <div className="panel__body stack">
+        {tickers.status === "error" ? (
+          <div className="notice notice--alert" role="alert">
+            <div>
+              <p>
+                <strong>The fund list could not be read.</strong>
+              </p>
+              <p className="small muted">{tickers.error.message}</p>
+              <p className="small">
+                <button
+                  type="button"
+                  className="btn btn--quiet btn--sm"
+                  onClick={() => setTickersAttempt((n) => n + 1)}
+                >
+                  Try again
+                </button>
+              </p>
+            </div>
+          </div>
+        ) : null}
         <form
           className="field"
           onSubmit={(event) => {
@@ -925,8 +961,8 @@ export function HoldingsPane({
 
         {message ? (
           <div
-            className={`notice ${message.tone === "warn" ? "notice--alert" : "notice--quiet"}`}
-            role="status"
+            className={`notice ${message.tone === "info" ? "notice--quiet" : "notice--alert"}`}
+            role={message.tone === "alert" ? "alert" : "status"}
           >
             <div>
               <p>

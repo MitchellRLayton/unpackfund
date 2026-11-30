@@ -17,12 +17,14 @@
 
 import { TableScroll } from "@/components/TableScroll";
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { flagEmoji } from "@/lib/country-flag";
 import { tierOf } from "@/lib/country-tier";
 
 import { InfoTip } from "@/components/feedback/InfoTip";
 import { useProvider } from "@/components/lenses/provider-preference";
+import { useTopbarSlot } from "@/components/shell/use-topbar-slot";
 import { formatCount } from "@/lib/format";
 import type { ReleaseDescriptor } from "@/lib/types";
 
@@ -72,6 +74,7 @@ export function CompaniesDirectory({
   // The row's edge is a tier, and a tier is a convention: the same one the Markets
   // lens shows, read from the URL.
   const { provider } = useProvider();
+  const topbarSlot = useTopbarSlot();
 
   const searching = query.trim().length > 0;
 
@@ -107,6 +110,14 @@ export function CompaniesDirectory({
 
   return (
     <div className="stack stack--loose">
+      {topbarSlot && release
+        ? createPortal(
+            <p className="app-topbar__meta">
+              Release {release.as_of} · {formatCount(rows.length)} companies
+            </p>,
+            topbarSlot,
+          )
+        : null}
       <header className="stack">
         <h1 className="title">Companies</h1>
         <p className="lede">

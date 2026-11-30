@@ -744,8 +744,8 @@ h3.subtitle {
   display: none;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
+  width: 2.75rem;
+  height: 2.75rem;
   padding: 0;
   background: none;
   border: 1px solid var(--rule);
@@ -933,13 +933,85 @@ h3.subtitle {
   white-space: nowrap;
 }
 
-/* Where the workspace portals its docked lens strip. Always present, always the same
- * height, so docking adds no height to the bar and nothing below it moves. */
+/* Where the workspace portals its docked lens strip or page bar. Always present, always
+ * the same height, so docking adds no height to the bar and nothing below it moves. */
 .app-topbar__slot {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.app-topbar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: nowrap;
+}
+
+.app-topbar__meta {
+  font-size: var(--text-12);
+  color: var(--graphite);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-topbar__slot--fund {
+  justify-content: space-between;
+}
+
+.doc-jumps {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  font-size: var(--text-12);
+}
+
+.doc-jumps::-webkit-scrollbar {
+  display: none;
+}
+
+.doc-jumps a {
+  color: var(--graphite);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.doc-jumps a:hover {
+  color: var(--ink);
+}
+
+.doc-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+@media (max-width: 47.99rem) {
+  .doc-jumps {
+    display: none;
+  }
+
+  .app-topbar__slot--fund {
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 40rem) {
+  .app-topbar__inner {
+    gap: var(--space-2);
+  }
+
+  .app-topbar__title {
+    flex: 0 0 auto;
+  }
 }
 
 /* ---- Icon rail, 64-80rem ------------------------------------------------ */
@@ -985,6 +1057,11 @@ h3.subtitle {
 
   .app-shell:not([data-page="portfolio"]) .app-sidebar__foot {
     align-items: center;
+  }
+
+  /* Sidebar hides .app-nav--legal in icon-rail mode, so surface legal links in footer. */
+  .app-shell:not([data-page="portfolio"]) .site-footer__legal {
+    display: flex;
   }
 }
 
@@ -1064,6 +1141,10 @@ h3.subtitle {
 
   .app-shell[data-nav="collapsed"] .app-sidebar__foot {
     align-items: center;
+  }
+
+  .app-shell[data-nav="collapsed"] .site-footer__legal {
+    display: flex;
   }
 }
 
@@ -1189,6 +1270,13 @@ h3.subtitle {
 
 .site-footer a:hover {
   color: var(--ink);
+}
+
+.site-footer__legal {
+  display: none;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-size: var(--text-12);
 }
 
 .footer-links {
@@ -2471,6 +2559,10 @@ tr[data-direct="true"]:hover {
     gap: var(--space-6);
   }
 
+  .workspace__grid[data-collapsed="true"] {
+    grid-template-columns: minmax(12.5rem, 15rem) minmax(0, 1fr);
+  }
+
   .workspace__holdings {
     position: sticky;
     /* The top bar's height, not a literal: the pane used to pin at 4.5rem, which
@@ -2603,6 +2695,16 @@ tr[data-direct="true"]:hover {
   padding: var(--space-3);
   font-size: var(--text-14);
   color: var(--graphite);
+}
+
+.search-error {
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-14);
+  color: var(--alert);
 }
 
 .search-hit {

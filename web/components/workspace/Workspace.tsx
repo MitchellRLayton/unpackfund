@@ -246,11 +246,25 @@ export function Workspace() {
               <strong>The release could not be read.</strong>
             </p>
             <p className="small muted">{model.release.error.message}</p>
+            {model.retryRelease ? (
+              <p className="small">
+                <button
+                  type="button"
+                  className="btn btn--quiet btn--sm"
+                  onClick={model.retryRelease}
+                >
+                  Try again
+                </button>
+              </p>
+            ) : null}
           </div>
         </div>
       ) : null}
 
-      <div className="workspace__grid">
+      <div
+        className="workspace__grid"
+        data-collapsed={paneCollapsed && hasEntries ? "true" : undefined}
+      >
         <div className="workspace__holdings no-print">
           {hasEntries ? (
             <HoldingsChips
@@ -298,6 +312,17 @@ export function Workspace() {
                 <p className="small muted">
                   {model.fundsError.message} {model.fundsError.detail}
                 </p>
+                {model.retryFunds ? (
+                  <p className="small">
+                    <button
+                      type="button"
+                      className="btn btn--quiet btn--sm"
+                      onClick={model.retryFunds}
+                    >
+                      Try again
+                    </button>
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : null}

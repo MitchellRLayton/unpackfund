@@ -177,9 +177,14 @@
 /* The handle is a real button with arrow-key support; it only looks like a grip. */
 .handle {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
   background: none;
   border: 0;
-  padding: 0 0.1rem;
+  padding: 0;
   color: var(--graphite);
   font-size: var(--text-14);
   line-height: 1;

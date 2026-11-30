@@ -262,6 +262,7 @@ APP_ROUTES = (
     "/c/",
     "/about/",
     "/methodology/",
+    "/glossary/",
     "/disclaimer/",
     "/privacy/",
     "/terms/",
@@ -836,7 +837,7 @@ def _size_section_zones(fund: dict, table: dict) -> str:
               {"".join(legend)}
             </div>
             {label_html}
-            <div class="table-wrap">
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Company size bands">
               <table class="table">
                 <caption class="small muted">The bar above, as numbers: each band's share of
                 the fund's gross weight. {zone_sentence} {ranking_note}</caption>
@@ -1082,7 +1083,7 @@ def _size_section_dollars(fund: dict, table: dict) -> str:
       <div class="legend">
         {"".join(legend)}
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Company size bands">
         <table class="table">
           <caption class="small muted">The bar above, as numbers: each band's share of the
           fund's gross weight. {_size_gap_sentence(unplaced_bp, foreign_bp, unidentified_bp, no_share_bp, gross)}</caption>
@@ -1249,7 +1250,7 @@ def _fees_section(fund: dict) -> str:
                 f'<p class="muted small doc-note">No expense ratio could be read for {_esc(ticker)} '
                 "itself; these are the fund's other share classes.</p>\n      "
             )
-        body = f"""{own}<div class="table-wrap">
+        body = f"""{own}<div class="table-wrap" tabindex="0" role="region" aria-label="Share-class expense ratios">
         <table class="table">
           <caption class="small muted">Expense ratios stated in the prospectus of {_esc(fund["name"])},
           one row per share class, as a percentage of fund assets per year. The filing and its
@@ -1360,13 +1361,33 @@ def sidebar(model: dict, release_id: str | None) -> str:
     )
 
 
-def topbar(model: dict, title: str) -> str:
-    """The page-scoped top bar: the menu button and the page's own title."""
+def topbar(
+    model: dict,
+    title: str,
+    *,
+    jumps: list[tuple[str, str]] | None = None,
+    actions_html: str = "",
+) -> str:
+    """The page-scoped top bar: menu button, page title, and optional section jumps/actions."""
+    jump_nav = (
+        '<nav class="doc-jumps" aria-label="On this page">'
+        + "".join(f'<a href="{_esc(href)}">{_esc(label)}</a>' for href, label in jumps)
+        + "</nav>"
+        if jumps
+        else ""
+    )
+    actions_wrap = f'<div class="doc-topbar-actions">{actions_html}</div>' if actions_html else ""
+    slot_html = (
+        f'<div class="app-topbar__slot app-topbar__slot--fund">{jump_nav}{actions_wrap}</div>'
+        if jump_nav or actions_wrap
+        else ""
+    )
     return (
         '<header class="app-topbar"><div class="app-topbar__inner">'
         '<button type="button" class="app-topbar__menu" popovertarget="app-nav" '
         f'aria-label="Open menu">{_icon(model["chrome"]["menu"], None)}</button>'
         f'<p class="app-topbar__title">{_esc(title)}</p>'
+        f"{slot_html}"
         "</div></header>"
     )
 
@@ -1374,30 +1395,26 @@ def topbar(model: dict, title: str) -> str:
 def site_footer(source: str) -> str:
     """The legal footer every fund page ends with; ``source`` names the SEC form read.
 
-    One copy, because the disclaimer wording is not a thing two renderers may drift on.
+    Matches `web/components/shell/SiteFooter.tsx` verbatim on the compact notice and includes
+    the icon-rail fallback legal links so every route stays consistent.
     """
-    return f"""<footer class="site-footer">
-  <div class="shell site-footer__inner">
-    <p class="notice-line"><strong>Not investment advice.</strong> UnpackFund shows what funds
-    hold, from public SEC filings. It is not a recommendation to buy, hold or sell anything, and
-    the operator is not a registered investment adviser.
-    <a href="/disclaimer/">Read the full disclaimer</a>.</p>
-    <p class="notice-line">Holdings come from quarterly filings and typically describe a
-    portfolio <strong>60 to 150 days</strong> old; they can be wrong. Verify anything that
-    matters against this fund's own documents.</p>
-    <p class="notice-line">Source: SEC EDGAR ({source}). No SEC seal or logo is used, and the
-    SEC has not reviewed or endorsed this site. UnpackFund is not affiliated with any fund
-    issuer.</p>
-    <nav class="footer-links" aria-label="About this site">
-      <a href="/methodology/">Methodology</a>
-      <a href="/about/">About</a>
-      <a href="/glossary/">Glossary</a>
-      <a href="/disclaimer/">Disclaimer</a>
-      <a href="/privacy/">Privacy</a>
-      <a href="/terms/">Terms</a>
-    </nav>
-  </div>
-</footer>"""
+    return (
+        '<footer class="site-footer">'
+        '<div class="shell site-footer__inner">'
+        '<p class="notice-line">'
+        f'Not investment advice · <span data-source-line>Holdings from SEC {_esc(source)}</span> · '
+        'Not affiliated with or endorsed by the SEC or any fund issuer · '
+        '<a href="/disclaimer/">Disclaimer</a>'
+        "</p>"
+        '<nav class="site-footer__legal" aria-label="Legal and about">'
+        '<a href="/about/">About</a>'
+        '<a href="/privacy/">Privacy</a>'
+        '<a href="/terms/">Terms</a>'
+        '<a href="/disclaimer/">Disclaimer</a>'
+        "</nav>"
+        "</div>"
+        "</footer>"
+    )
 
 
 def render_page(
@@ -1693,7 +1710,7 @@ def render_page(
             <div class="legend">
               {legend}
             </div>
-            <div class="table-wrap">
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Market tiers">
               <table class="table">
                 <caption class="small muted">The bar above, as numbers: each tier's share of the
                 placed weight, and the two-letter domicile codes behind it. Each share is rounded
@@ -1798,6 +1815,7 @@ def render_page(
         if source_url
         else "Form N-PORT on SEC EDGAR"
     )
+    size_html = _size_section(fund, size_table)
     fees_html = ("\n    " + _fees_section(fund) + "\n") if fees_read else ""
     footer_source = "Form N-PORT and prospectus filings" if fees_read else "Form N-PORT"
     robots = "" if indexable else '<meta name="robots" content="noindex, follow">\n'
@@ -1811,12 +1829,32 @@ def render_page(
     )
     raw_url = f"{SITE}/f/{fund['ticker']}/"
     page_url = _esc(raw_url)
-    # The shell, from the one nav model both renderers read. The top bar names the
-    # section, not the fund: the fund is the page's own <h1>, and printing it twice
-    # would put the same words in the chrome and the content.
+    # The shell, from the one nav model both renderers read. The top bar names the section and
+    # offers section jumps + compact portfolio actions without duplicating the page <h1>.
     model = nav_model()
     shell_sidebar = sidebar(model, release_id)
-    shell_topbar = topbar(model, "Funds")
+    jumps = [
+        ("#holdings-heading", "Holdings"),
+        ("#concentration-heading", "Concentration"),
+        ("#market-heading", "Markets"),
+    ]
+    if 'id="size-heading"' in size_html:
+        jumps.append(("#size-heading", "Size"))
+    if 'id="fees-heading"' in fees_html:
+        jumps.append(("#fees-heading", "Fees"))
+    jumps.extend([("#coverage-heading", "Coverage"), ("#provenance-heading", "Sources")])
+    topbar_actions = (
+        f'<a class="btn btn--sm btn--primary" data-fragment href="{_esc(portfolio)}">Add</a>'
+        f'<a class="btn btn--sm" data-fragment href="{_esc(compare)}">Compare</a>'
+        if portfolio and compare
+        else ""
+    )
+    shell_topbar = topbar(
+        model,
+        f"Funds · {fund['ticker']}",
+        jumps=jumps,
+        actions_html=topbar_actions,
+    )
     social = _social_meta(raw_title, page_description, raw_url)
 
     return f"""<!doctype html>
@@ -1864,7 +1902,7 @@ def render_page(
     <section aria-labelledby="holdings-heading" class="stack stack--tight">
       <h2 id="holdings-heading" class="title--sm">Largest holdings</h2>
       <p class="muted small doc-note">{holdings_note}</p>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Largest holdings">
         <table class="table">
           <caption class="small muted">Holdings of {name}, as of {as_of}, by the weight the fund
           filed. Weights are the fund's own and are not rescaled, so they may not add to exactly
@@ -1890,7 +1928,7 @@ def render_page(
       {f'<p class="muted small doc-note">{market_intro}</p>' + chr(10) + "      " if market_intro else ""}{market_html}
     </section>
 
-    {_size_section(fund, size_table)}
+    {size_html}
 {fees_html}
     <section aria-labelledby="coverage-heading" class="stack stack--tight">
       <h2 id="coverage-heading" class="title--sm">How much of the fund we can see</h2>
@@ -1916,9 +1954,10 @@ def render_page(
           <p class="muted tiny">period end to filing date</p>
         </div>
       </div>
-      <p class="muted small doc-note">The filing is the fund's own: {np_port}. Holdings change
-      after the period end, so a position listed here may already be gone, and a position the
-      fund bought since is not listed at all.</p>
+      <p class="muted small doc-note">The filing is the fund's own: {np_port}. Holdings typically
+      describe a portfolio 60 to 150 days old and change after the period end, so a position
+      listed here may already be gone, and a position the fund bought since is not listed at
+      all.</p>
     </section>
 
     <section aria-labelledby="actions-heading" class="stack stack--tight">

@@ -23,6 +23,7 @@
 
 import { TableScroll } from "@/components/TableScroll";
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { COVERAGE_POPOVER_WITH_LIMIT, coverageChipText } from "@/lib/coverage";
 import { toRows } from "@/lib/directory";
@@ -30,6 +31,7 @@ import { coverageBand, formatCount } from "@/lib/format";
 import { useCatalogue, useRelease } from "@/lib/use-release";
 
 import { InfoTip } from "@/components/feedback/InfoTip";
+import { useTopbarSlot } from "@/components/shell/use-topbar-slot";
 
 import { applyFilters, issuerOptions, type BandFilter } from "./directory-search";
 import {
@@ -58,6 +60,7 @@ export function FundsDirectory() {
   const release = useRelease();
   const releaseData = release.status === "ready" ? release.data : null;
   const catalogue = useCatalogue(releaseData);
+  const topbarSlot = useTopbarSlot();
 
   const [query, setQuery] = useState("");
   const [issuer, setIssuer] = useState("");
@@ -107,6 +110,14 @@ export function FundsDirectory() {
 
   return (
     <div className="stack stack--loose">
+      {topbarSlot && releaseData
+        ? createPortal(
+            <p className="app-topbar__meta">
+              Release {releaseData.as_of} · {formatCount(releaseData.fund_count)} funds
+            </p>,
+            topbarSlot,
+          )
+        : null}
       <header className="stack">
         <h1 className="title">Funds</h1>
         <p className="lede">

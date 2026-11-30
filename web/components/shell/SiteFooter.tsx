@@ -25,9 +25,14 @@ export function SiteFooter() {
           affiliated with or endorsed by the SEC or any fund issuer ·{" "}
           <Link href="/disclaimer/">Disclaimer</Link>
         </p>
-        {/* The footer's own navigation duplicated the sidebar link for link, which is why it
-         * is gone: two copies of the same six links on one page is a second place to maintain
-         * and a second set of tab stops for a keyboard reader. */}
+        {/* Shown only when the sidebar collapses to its icon rail and hides the legal group,
+         * so About/Privacy/Terms/Disclaimer never become unreachable at 64-80rem or folded. */}
+        <nav className="site-footer__legal" aria-label="Legal and about">
+          <Link href="/about/">About</Link>
+          <Link href="/privacy/">Privacy</Link>
+          <Link href="/terms/">Terms</Link>
+          <Link href="/disclaimer/">Disclaimer</Link>
+        </nav>
       </div>
     </footer>
   );
