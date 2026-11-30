@@ -452,12 +452,14 @@ def build_fund(
     fund_leis: Mapping[str, str] | None = None,
     security_map: identifiers.SecurityMap | None = None,
     share_map: figi.ShareClassMap | None = None,
+    reference_date: str | None = None,
 ) -> FundBuild:
     started = time.monotonic()
     found = filings.latest(ref)
     filing = found.filing
 
     lag_days = artifact._days_between(found.filing_date, found.report_date)
+    age_days = artifact._days_between(reference_date, found.report_date) if reference_date else None
 
     collateral = lending_collateral(filing)
     excess = unfunded_cash(filing, exclude=collateral.rows)
@@ -484,6 +486,7 @@ def build_fund(
         index,
         basis,
         lag_days=lag_days,
+        age_days=age_days,
         identity=identity,
         evidence=evidence,
         issuers=issuers,
@@ -632,6 +635,7 @@ def _attempt(
     fund_leis: Mapping[str, str] | None = None,
     security_map: identifiers.SecurityMap | None = None,
     share_map: figi.ShareClassMap | None = None,
+    reference_date: str | None = None,
 ) -> tuple[FundBuild | None, str | None]:
     try:
         return (
@@ -644,6 +648,7 @@ def _attempt(
                 fund_leis=fund_leis,
                 security_map=security_map,
                 share_map=share_map,
+                reference_date=reference_date,
             ),
             None,
         )
@@ -717,6 +722,7 @@ def _walk(
     votes: company_countries.Tally | None = None,
     security_map: identifiers.SecurityMap | None = None,
     share_map: figi.ShareClassMap | None = None,
+    reference_date: str | None = None,
 ) -> tuple[list[FundBuild], list[dict[str, str]]]:
     """Build every fund once, collecting the artifacts and the failures.
 
@@ -777,6 +783,7 @@ def _walk(
                     fund_leis=fund_leis,
                     security_map=security_map,
                     share_map=share_map,
+                    reference_date=reference_date,
                 ),
                 ref,
             )
@@ -795,6 +802,7 @@ def _walk(
                         fund_leis=fund_leis,
                         security_map=security_map,
                         share_map=share_map,
+                        reference_date=reference_date,
                     ),
                 )
                 for ref in refs
@@ -1365,6 +1373,7 @@ def build_release(
         votes=country_tally,
         security_map=security_map,
         share_map=share_map,
+        reference_date=release.split(".", 1)[0],
     )
 
     if failures and on_error == "fail":

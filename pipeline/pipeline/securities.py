@@ -85,7 +85,7 @@ def fetch_document() -> dict:
     """EDGAR's symbol file, cached and re-fetched on the same 6-hour clock as other
     index files (``sec.py``) — it is rewritten in place, so a stale copy is a real
     risk for a symbol that was just relisted."""
-    return sec.fetch_json(SECURITIES_URL)
+    return sec.fetch_json(SECURITIES_URL, max_age=sec.INDEX_MAX_AGE_S)
 
 
 def rows(document: dict) -> list[dict[str, Any]]:

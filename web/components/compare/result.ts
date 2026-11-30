@@ -142,12 +142,16 @@ export function marketSplit(
   rows: readonly { company_id: string; weight: number }[],
   countries: Record<string, string> | null,
   provider: Provider = DEFAULT_PROVIDER,
+  asOf?: string,
 ): MarketSplit {
   let us = 0;
   let dm = 0;
   let em = 0;
   for (const row of rows) {
-    const tier = tierOf(countries ? countries[row.company_id] : null, { provider });
+    const tier = tierOf(countries ? countries[row.company_id] : null, {
+      provider,
+      asOf,
+    });
     if (tier === "US") us += row.weight;
     else if (tier === "DM") dm += row.weight;
     else if (tier === "EM") em += row.weight;

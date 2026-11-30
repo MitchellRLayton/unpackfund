@@ -123,8 +123,11 @@ ZONE_SOURCES: dict[str, str] = {zone: ("VTI" if zone == "us" else "VXUS") for zo
 #: Countries whose only role is a filing address: a company incorporated in one of these is
 #: not placed, because the address says nothing about which market prices it. Measured
 #: 2026-11-07: 734 companies, 2.0% of an ex-US fund's weight, mostly Cayman-domiciled
-#: Chinese issuers and Bermuda-domiciled shipping and insurance companies.
-_OFFSHORE: frozenset[str] = frozenset({"KY", "BM", "VG", "MH"})
+#: Chinese issuers and Bermuda-domiciled shipping and insurance companies. Aligned with
+#: `classification/classification.json` `bucket_rules.shared` offshore list.
+_OFFSHORE: frozenset[str] = frozenset(
+    {"BM", "BS", "GG", "GI", "IM", "JE", "KY", "MC", "MH", "VG"}
+)
 
 #: Country code to zone. Morningstar's Appendix C is the source for the shape of each list;
 #: the codes are the ones this pipeline's country map actually emits (89 at 2026-11-07),
@@ -139,12 +142,12 @@ def _add(zone: str, codes: str) -> None:
 
 _add("us", "US PR")
 _add("canada", "CA")
-_add("latin_america", "MX BR AR CL CO PE PA BS")
+_add("latin_america", "MX BR AR CL CO PE PA")
 # Europe carries every African country, by the methodology's own rule.
 _add(
     "europe",
     "GB IE DE FR IT ES NL BE LU CH AT PT GR SE NO DK FI IS PL CZ HU RO BG HR SI SK EE "
-    "LV LT MT CY RU TR UA RS BA MK AL ME MD BY GI FO MC LI JE GG IM "
+    "LV LT MT CY RU TR UA RS BA MK AL ME MD BY FO LI "
     "ZA EG NG KE MA MU TN BW GH",
 )
 _add("japan", "JP")
@@ -314,6 +317,20 @@ def _weights(rows: Iterable) -> tuple[dict[str, float], float]:
     """
     rows = list(rows)
     use_value = any((_field(row, "value_usd") or 0) > 0 for row in rows)
+    usd_per_bp: float | None = None
+    if use_value:
+        paired_usd = 0.0
+        paired_bp = 0
+        for row in rows:
+            if _field(row, "asset_cat", "equity") != "equity":
+                continue
+            v = float(_field(row, "value_usd") or 0.0)
+            bp = abs(int(_field(row, "weight_bp", 0) or 0))
+            if v > 0 and bp > 0:
+                paired_usd += v
+                paired_bp += bp
+        if paired_bp > 0:
+            usd_per_bp = paired_usd / paired_bp
     weights: dict[str, float] = {}
     for row in rows:
         if _field(row, "asset_cat", "equity") != "equity":
@@ -322,7 +339,13 @@ def _weights(rows: Iterable) -> tuple[dict[str, float], float]:
         if not company_id:
             continue
         if use_value:
-            weight = abs(float(_field(row, "value_usd") or 0.0))
+            val_usd = _field(row, "value_usd")
+            if val_usd is not None and float(val_usd) != 0.0:
+                weight = abs(float(val_usd))
+            elif usd_per_bp is not None:
+                weight = abs(int(_field(row, "weight_bp", 0) or 0)) * usd_per_bp
+            else:
+                weight = 0.0
         else:
             weight = abs(float(int(_field(row, "weight_bp", 0) or 0)))
         if not weight:

@@ -64,6 +64,7 @@ class Problems(list):
 def fetch(url: str) -> bytes:
     if not url.startswith(("https://", "http://")):
         raise RuntimeError(f"refusing non-HTTP(S) URL: {url!r}")
+    retry_statuses = {429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
     last: Exception | None = None
     for attempt in range(3):
         try:
@@ -71,9 +72,14 @@ def fetch(url: str) -> bytes:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
                 return resp.read()
         except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"{url} -> HTTP {exc.code}") from exc
+            if exc.code not in retry_statuses or attempt == 2:
+                raise RuntimeError(f"{url} -> HTTP {exc.code}") from exc
+            last = exc
+            time.sleep(2 + 2 * attempt)
         except Exception as exc:  # noqa: BLE001 - retried below, then reported
             last = exc
+            if attempt == 2:
+                break
             time.sleep(2 + 2 * attempt)
     raise RuntimeError(f"{url} -> {last}")
 

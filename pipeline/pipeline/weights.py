@@ -40,6 +40,7 @@ from .nport import Holding
 BP_PER_UNIT = 10_000
 METRIC_CATEGORIES = classify.COMPANY_CATEGORIES
 STALE_LAG_DAYS = 90
+STALE_AGE_DAYS = 180
 #: Asset categories eligible to resolve to an operating company (``company_id``).
 #: Cash, derivatives, fund shares, and ``other`` positions must never be attributed
 #: to an operating issuer (e.g. FLEX options resolving to CBOE, MMFs to BMO/JPM/GS,
@@ -479,6 +480,7 @@ def build_vector(
     net_assets: float | None,
     *,
     lag_days: int | None,
+    age_days: int | None = None,
     identity: IdentityTable | None = None,
     evidence: IdentityEvidence | None = None,
     issuers: "gleif.IssuerIndex | None" = None,
@@ -773,7 +775,9 @@ def build_vector(
         warnings.add("duplicate_company")
     if any(row.asset_cat == "fund" for row in vector.holdings):
         warnings.add("fund_of_funds")
-    if lag_days is not None and lag_days > STALE_LAG_DAYS:
+    if (lag_days is not None and lag_days > STALE_LAG_DAYS) or (
+        age_days is not None and age_days > STALE_AGE_DAYS
+    ):
         warnings.add("stale_filing")
     vector.warnings = sorted(warnings)
     return vector

@@ -62,6 +62,7 @@ export function LedgerTable({
   rows,
   limit,
   benchmark,
+  releaseAsOf,
   onSelect,
 }: {
   /** Every company in the ledger. Sorting applies to all of them, not to a page. */
@@ -74,6 +75,8 @@ export function LedgerTable({
    * nothing to compare, and the table says nothing rather than printing zeros.
    */
   benchmark?: BenchmarkFacts | null;
+  /** Release stamp (`YYYY-MM-DD.N`) used for effective-dated market tiers. */
+  releaseAsOf?: string;
   /** Opens the company drawer. Without it the name is plain text. */
   onSelect?: (row: LedgerRow) => void;
 }) {
@@ -233,7 +236,11 @@ export function LedgerTable({
                 key={row.company_id}
                 data-direct={row.held_directly ? "true" : undefined}
                 data-country={row.country ?? undefined}
-                data-tier={row.country ? tierOf(row.country, { provider }) : undefined}
+                data-tier={
+                  row.country
+                    ? tierOf(row.country, { provider, asOf: releaseAsOf })
+                    : undefined
+                }
                 data-country-missing={row.country ? undefined : "true"}
               >
                 <th scope="row">

@@ -230,8 +230,11 @@ export function marketSplit(input: {
    * the funds this site looks through mostly benchmark to.
    */
   provider?: Provider;
+  /** Release stamp (`YYYY-MM-DD.N`) used for effective-dated market tiers. */
+  asOf?: string;
 }): MarketSplit {
   const provider = input.provider ?? DEFAULT_PROVIDER;
+  const asOf = input.asOf;
   const tierTotals = new Map<MarketBucket, MarketTierTotal>();
   for (const bucket of MARKET_BUCKETS) {
     tierTotals.set(bucket, { bucket, weight: 0, companies: 0 });
@@ -247,7 +250,7 @@ export function marketSplit(input: {
   for (const row of input.rows) {
     const code =
       input.countryOf(row.company_id) ?? input.contested?.[row.company_id] ?? row.country;
-    const tier = tierOf(code, { provider });
+    const tier = tierOf(code, { provider, asOf });
 
     resolved += row.weight;
     companies += 1;
@@ -284,7 +287,7 @@ export function marketSplit(input: {
   // and the country table without moving a company count.
   let unplacedSecurities = 0;
   for (const [code, weight] of Object.entries(input.unmapped.securities_by_country)) {
-    const tier = tierOf(code, { provider });
+    const tier = tierOf(code, { provider, asOf });
     if (tier === null) {
       unplacedSecurities += weight;
       continue;
@@ -360,6 +363,7 @@ export interface ProviderMove {
 export function providerMoves(
   countries: readonly MarketCountryTotal[],
   provider: Provider = DEFAULT_PROVIDER,
+  asOf?: string,
 ): ProviderMove[] {
   const other = otherProvider(provider);
   const moves: ProviderMove[] = [];
@@ -367,7 +371,7 @@ export function providerMoves(
     // A country with no weight moves nothing, so it is not a row: the table is about
     // what changes in the bar, and a 0.00% row would be a fact about the table.
     if (country.weight === 0) continue;
-    const to = tierOf(country.code, { provider: other });
+    const to = tierOf(country.code, { provider: other, asOf });
     if (to === null || to === country.tier) continue;
     moves.push({ code: country.code, weight: country.weight, from: country.tier, to });
   }

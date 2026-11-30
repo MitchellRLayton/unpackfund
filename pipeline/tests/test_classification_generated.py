@@ -141,8 +141,10 @@ def test_the_may_2027_review_moves_greece_and_bulgaria() -> None:
 
 def test_the_offshore_rule_holds_under_both_providers() -> None:
     for provider in generated.PROVIDERS:
-        for code in ("BM", "KY", "VG", "GG", "JE", "IM", "PA", "MH", "BS", "GI", "MC", "PR"):
+        for code in ("BM", "KY", "VG", "GG", "JE", "IM", "MH", "BS", "GI", "MC", "PR"):
             assert generated.tier_of(code, provider=provider) == "US", (provider, code)
+        assert generated.tier_of("PA", provider=provider) == "EM", provider
+    assert generated.tier_of("GR", as_of="2027-06-01.1") == "DM"
 
 
 def test_the_ftse_view_still_says_what_it_said_before_the_migration() -> None:
@@ -151,17 +153,17 @@ def test_the_ftse_view_still_says_what_it_said_before_the_migration() -> None:
     The table that shipped on 2026-11-05, re-derived from its five sets. Asking for FTSE
     must show exactly what the site showed before MSCI became the default.
 
-    One deliberate exception, and it is a correction rather than a migration: the four
-    United States territories other than Puerto Rico (Guam, American Samoa, the Northern
-    Mariana Islands, the Virgin Islands) were absent from the shipped table and fell
-    through to emerging. They are United States territory under both publishers, so they
-    are now in the shared bucket and the FTSE view moves with them.
+    Deliberate exceptions: (1) the four United States territories other than Puerto Rico
+    (Guam, American Samoa, the Northern Mariana Islands, the Virgin Islands) were absent
+    from the shipped table and are United States territory under both publishers, and
+    (2) Panama (PA) is placed by its provider tier (Frontier -> EM) while Panama-domiciled
+    US companies such as Carnival are placed by country_overrides.csv.
     """
     developed_ex_us = set(
         "AT AU BE CA CH DE DK ES FI FR GB GR HK IE IL IT JP KR LU NL NO NZ PL PT SE SG".split()
     )
     emerging = set("AE BR CL CO CN CZ EG HU ID IN IS KW MX MY PH QA RO SA TH TR TW VN ZA".split())
-    offshore = set("BM BS GG GI IM JE KY MC MH PA VG".split())
+    offshore = set("BM BS GG GI IM JE KY MC MH VG".split())
     advanced_frontier = set("BG CY EE HR LT LV MT SI SK".split())
 
     territories = set("AS GU MP VI".split())

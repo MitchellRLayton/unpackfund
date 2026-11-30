@@ -199,7 +199,6 @@ SHARED_BUCKETS = {
     'MC': 'US',
     'MH': 'US',
     'MP': 'US',
-    'PA': 'US',
     'PR': 'US',
     'US': 'US',
     'VG': 'US',
@@ -249,12 +248,13 @@ def market_tier_of(
     if not code:
         return None
     provider = provider or DEFAULT_PROVIDER
-    as_of = as_of or TIER_AS_OF
+    raw_as_of = as_of or TIER_AS_OF
+    effective_date = raw_as_of[:10] if len(raw_as_of) >= 10 and raw_as_of[4] == '-' and raw_as_of[7] == '-' else raw_as_of
     rows = _index(provider).get(code)
     if not rows:
         return "UNCLASSIFIED"
     for _iso2, start, end, tier, _label in rows:
-        if start <= as_of and (end is None or as_of < end):
+        if start <= effective_date and (end is None or effective_date < end):
             return tier
     return "UNCLASSIFIED"
 

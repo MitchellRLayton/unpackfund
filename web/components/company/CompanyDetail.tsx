@@ -113,7 +113,7 @@ export function CompanyDetail({
   const country = companyId
     ? (companyCountry(shard.data, companyId, null) ?? countryOf(companyId))
     : null;
-  const tier = country ? tierOf(country, { provider }) : null;
+  const tier = country ? tierOf(country, { provider, asOf: release?.as_of }) : null;
   const holding = companyId ? holdingLine(ledger, companyId) : null;
   const funds = companyFundRows(shard.data, catalogue.data);
   const shown = funds.slice(0, FUND_ROW_LIMIT);

@@ -45,7 +45,7 @@ const SHIPPED_FTSE = {
   emerging: new Set(
     "AE BR CL CO CN CZ EG HU ID IN IS KW MX MY PH QA RO SA TH TR TW VN ZA".split(" "),
   ),
-  offshoreHoldco: new Set("BM BS GG GI IM JE KY MC MH PA VG".split(" ")),
+  offshoreHoldco: new Set("BM BS GG GI IM JE KY MC MH VG".split(" ")),
   usTerritory: new Set(["PR"]),
   advancedFrontier: new Set("BG CY EE HR LT LV MT SI SK".split(" ")),
 };
@@ -202,26 +202,16 @@ describe("the market classification", () => {
     // Where a company is registered, not where it trades. On the 2026-11-05 release
     // these were 1.44% of gross weight and 96% of everything the old fourth bucket held.
     for (const provider of PROVIDERS) {
-      for (const code of [
-        "BM",
-        "KY",
-        "VG",
-        "GG",
-        "JE",
-        "IM",
-        "PA",
-        "MH",
-        "BS",
-        "GI",
-        "MC",
-      ]) {
+      for (const code of ["BM", "KY", "VG", "GG", "JE", "IM", "MH", "BS", "GI", "MC"]) {
         expect({ provider, code, tier: tierOf(code, { provider }) }).toEqual({
           provider,
           code,
           tier: "US",
         });
       }
+      expect(tierOf("PA", { provider })).toBe("EM");
     }
+    expect(tierOf("GR", { asOf: "2027-06-01.1" })).toBe("DM");
   });
 
   it("puts a United States territory in the United States", () => {

@@ -226,7 +226,6 @@ export const SHARED_BUCKETS: Readonly<Record<string, CountryTier>> = {
   "MC": "US",
   "MH": "US",
   "MP": "US",
-  "PA": "US",
   "PR": "US",
   "US": "US",
   "VG": "US",
@@ -290,7 +289,8 @@ export function marketTierOf(
   const code = country.trim().toUpperCase();
   if (!code) return null;
   const provider = options.provider ?? DEFAULT_PROVIDER;
-  const asOf = options.asOf ?? TIER_AS_OF;
+  const rawAsOf = options.asOf ?? TIER_AS_OF;
+  const asOf = rawAsOf.length >= 10 && rawAsOf[4] === "-" && rawAsOf[7] === "-" ? rawAsOf.slice(0, 10) : rawAsOf;
   const rows = BY_PROVIDER[provider].get(code);
   if (!rows) return "UNCLASSIFIED";
   for (const row of rows) {

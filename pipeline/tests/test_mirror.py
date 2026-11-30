@@ -328,3 +328,39 @@ def test_the_cli_names_the_country_map_it_copied(tmp_path, capsys):
 
     assert "1 companies placed" in report.summary()
     assert "companies/countries.json" in str(tmp_path / "companies" / "countries.json")
+
+
+def test_mirror_refetches_cached_fund_when_catalogue_advances_dates(tmp_path):
+    stale_doc = json.dumps(
+        {"ticker": "AAA", "name": "Old Name", "as_of": "2026-03-31", "filed_at": "2026-05-28", "holdings": []}
+    ).encode()
+    fresh_doc = json.dumps(
+        {"ticker": "AAA", "name": "New Name", "as_of": "2026-06-30", "filed_at": "2026-08-28", "holdings": []}
+    ).encode()
+    objects = _host(
+        release="2026-11-30.1",
+        tickers=("AAA",),
+        catalogue={
+            "as_of": "2026-11-30.1",
+            "funds": {
+                "AAA": {
+                    "name": "New Name",
+                    "issuer": "Trust",
+                    "as_of": "2026-06-30",
+                    "filed_at": "2026-08-28",
+                    "coverage_pct": 99.0,
+                }
+            },
+        },
+        funds={"AAA": fresh_doc},
+    )
+    funds_dir = tmp_path / "funds"
+    funds_dir.mkdir(parents=True)
+    (funds_dir / "AAA.json").write_bytes(stale_doc)
+    reader, asked = _reader(objects)
+
+    report = mirror.mirror(out=tmp_path, reader=reader)
+
+    assert report.reused == 0
+    assert json.loads((funds_dir / "AAA.json").read_bytes())["name"] == "New Name"
+    assert any(key.endswith("/funds/AAA.json") for key in asked)

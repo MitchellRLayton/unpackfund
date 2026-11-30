@@ -71,11 +71,18 @@ def test_each_country_belongs_to_the_published_zone(code, zone):
     assert size_zones.zone_for_country(code) == zone
 
 
-@pytest.mark.parametrize("code", ["KY", "BM", "VG", "MH", "ZZ", "", None])
+@pytest.mark.parametrize(
+    "code",
+    ["KY", "BM", "VG", "MH", "BS", "GG", "GI", "IM", "JE", "MC", "ZZ", "", None],
+)
 def test_an_offshore_or_unknown_address_has_no_zone(code):
-    # The measured set: 734 of 12,820 companies (5.73% of the map) file from an offshore
-    # address that belongs to no market. "No zone" is a published answer, not a default.
+    # The measured set: companies filing from an offshore address that belongs to no
+    # market. "No zone" is a published answer, not a default.
     assert size_zones.zone_for_country(code) is None
+
+
+def test_panama_belongs_to_latin_america():
+    assert size_zones.zone_for_country("PA") == "latin_america"
 
 
 def test_every_zone_key_has_a_label_a_source_and_a_place_in_the_order():
@@ -345,3 +352,18 @@ def test_a_fund_with_no_placed_weight_has_no_label():
 def test_every_label_has_words():
     for key in ("large", "mid", "small", "micro", "large_small"):
         assert size_zones.LABEL_TEXT[key]
+
+
+def test_missing_value_usd_falls_back_to_weight_bp_in_dollar_ranked_zone():
+    zones = size_zones.build(
+        vti_rows=[
+            row("c_1", 9_000, value_usd=9_000_000.0),
+            row("c_2", 1_000, value_usd=None),
+        ],
+        vxus_rows=[],
+        countries={"c_1": "US", "c_2": "US"},
+    )
+    us = zones.zones["us"]
+    assert us.companies == 2
+    assert zones.members["c_1"][1] == "giant"
+    assert zones.members["c_2"][1] == "small"

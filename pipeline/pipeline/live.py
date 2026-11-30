@@ -24,7 +24,7 @@ from .release import DEFAULT_ORIGIN, DEFAULT_PUBLIC_BASE, LIVE_POINTER
 from .sec import USER_AGENT_ENV, user_agent
 
 SEC_PROBE = "https://www.sec.gov/files/company_tickers_mf.json"
-POINTER_CANDIDATES = ("staging/latest/manifest.json", LIVE_POINTER)
+POINTER_CANDIDATES = ("staging/latest/release.json", LIVE_POINTER)
 
 
 def check_sec(declared_user_agent: str) -> tuple[bool, str]:
@@ -67,14 +67,20 @@ def check_data_host(public: PublicReader, origin: str) -> tuple[bool, str, str |
         except json.JSONDecodeError:
             return False, f"{key}: manifest is not JSON", key
         release = manifest.get("as_of")
-        funds = manifest.get("files") or []
-        if funds:
-            sample = public.fetch(f"releases/{release}/{funds[0]['path']}", origin=origin)
+        obj_path: str | None = (
+            (manifest.get("objects") or {}).get("catalogue", {}).get("path")
+        )
+        if not obj_path:
+            files = manifest.get("files") or []
+            if files:
+                obj_path = files[0].get("path")
+        if obj_path:
+            sample = public.fetch(f"releases/{release}/{obj_path}", origin=origin)
             immutable = sample.header("cache-control") or ""
             if sample.status != 200:
-                return False, f"{funds[0]['path']}: HTTP {sample.status}", key
+                return False, f"{obj_path}: HTTP {sample.status}", key
             if "immutable" not in immutable:
-                return False, f"{funds[0]['path']}: cache-control {immutable!r} is not immutable", key
+                return False, f"{obj_path}: cache-control {immutable!r} is not immutable", key
         return True, f"data host ok via {key} (release {release}, ACAO {allowed})", key
     return True, "no manifest published yet — CORS check skipped", None
 

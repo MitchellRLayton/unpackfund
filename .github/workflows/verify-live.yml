@@ -105,3 +105,21 @@ jobs:
             cat verify-live.txt 2>/dev/null || echo "(the verifier produced no output)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Ping external healthcheck
+        if: always()
+        continue-on-error: true
+        env:
+          HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL || vars.HEALTHCHECK_URL }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ -z "${HEALTHCHECK_URL}" ]; then
+            echo "HEALTHCHECK_URL not configured — skipping"
+            exit 0
+          fi
+          BASE="${HEALTHCHECK_URL%/}"
+          if [ "${JOB_STATUS}" = "success" ]; then
+            curl -fsS -m 10 --retry 3 "$BASE" >/dev/null
+          else
+            curl -fsS -m 10 --retry 3 "$BASE/fail" >/dev/null
+          fi

@@ -174,3 +174,41 @@ def test_r2_clients_refuse_non_http_url_schemes():
     client = r2.R2Client("file:///etc", "bucket", credentials=object())  # type: ignore[arg-type]
     with pytest.raises(r2.R2Error, match="non-HTTP"):
         client._send("GET", client.object_url("passwd"))
+
+
+def test_r2_client_retries_transient_errors_and_timeouts(monkeypatch):
+    slept: list[float] = []
+    monkeypatch.setattr(r2.time, "sleep", slept.append)
+    calls = 0
+
+    def opener(request, timeout=None):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise urllib.error.HTTPError(request.full_url, 503, "Service Unavailable", {}, io.BytesIO(b"busy"))
+        if calls == 2:
+            raise TimeoutError("timed out")
+        return FakeResponse(b'{"ok":true}')
+
+    client = r2.R2Client("https://acct.r2.cloudflarestorage.com", "bucket", CREDS, opener=opener)
+    assert client.get("releases/x/manifest.json") == b'{"ok":true}'
+    assert calls == 3
+    assert len(slept) == 2
+
+
+def test_r2_client_does_not_retry_client_4xx(monkeypatch):
+    slept: list[float] = []
+    monkeypatch.setattr(r2.time, "sleep", slept.append)
+    calls = 0
+
+    def opener(request, timeout=None):
+        nonlocal calls
+        calls += 1
+        raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(b"denied"))
+
+    client = r2.R2Client("https://acct.r2.cloudflarestorage.com", "bucket", CREDS, opener=opener)
+    with pytest.raises(r2.R2Error) as caught:
+        client.get("releases/x/manifest.json")
+    assert caught.value.status == 403
+    assert calls == 1
+    assert slept == []

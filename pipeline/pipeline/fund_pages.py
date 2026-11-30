@@ -446,7 +446,7 @@ def load_countries(release_dir: Path) -> dict[str, str]:
     }
 
 
-def tier_of(country: str | None) -> str | None:
+def tier_of(country: str | None, *, as_of: str | None = None) -> str | None:
     """One domicile's bucket, or `None` when there is no domicile to classify.
 
     Total over every ISO alpha-2 code: a code the provider does not classify is placed
@@ -458,7 +458,7 @@ def tier_of(country: str | None) -> str | None:
     country. The provider is the default (MSCI); the page prints one convention and
     says which, rather than offering a toggle a static document cannot honour.
     """
-    return classification_generated.tier_of(country)
+    return classification_generated.tier_of(country, as_of=as_of)
 
 
 @dataclass(frozen=True)
@@ -489,6 +489,8 @@ def market_split(
     rows: list[dict],
     countries: dict[str, str],
     contested: dict[str, str] | None = None,
+    *,
+    as_of: str | None = None,
 ) -> MarketSplit:
     """The bar: placed weight by market tier, in draw order, biggest included.
 
@@ -521,7 +523,7 @@ def market_split(
             continue
         else:
             country = row.get("filed_country")
-        key = tier_of(country)
+        key = tier_of(country, as_of=as_of)
         if key is None:
             unplaced_bp += weight_bp
             if company_id:
@@ -1439,7 +1441,7 @@ def render_page(
     total_rows = len(rows)
     mapped = sum(1 for row in rows if row.get("company_id"))
     shown = rows[:TOP_HOLDINGS]
-    split = market_split(rows, countries or {}, contested)
+    split = market_split(rows, countries or {}, contested, as_of=release_id)
     segments = split.segments
     # Only the positive classification is printed. The release's `etf` flag is a name
     # test, and a fund whose name does not say "ETF" can still be one (VTI is filed as
@@ -1533,7 +1535,7 @@ def render_page(
         # does not publish carries `data-country-missing` rather than a guessed tier.
         attributes = ""
         if country:
-            attributes = f' data-country="{_esc(country)}" data-tier="{_esc(tier_of(country))}"'
+            attributes = f' data-country="{_esc(country)}" data-tier="{_esc(tier_of(country, as_of=release_id))}"'
         elif company_id:
             attributes = ' data-country-missing="true"'
         company_cell = f'<a href="/c/#{_esc(company_id)}">{company}</a>' if company_id else company
