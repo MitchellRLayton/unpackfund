@@ -313,6 +313,79 @@ def holding_row(
 FUND_OF_FUNDS_FIELDS = ("components", "lookthrough")
 
 
+def company_rows(document: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rows that say how much of each company a fund gives its holder (ADR-0032).
+
+    **The one selector.** When a fund's filing had a placeable single-name equity swap the
+    document carries an ``exposure`` view, and that view — not the filed ``holdings`` — is the
+    answer to "how much of company X does this fund give me": the reverse index, the benchmark
+    rollup, the company count and the validator's re-derivation of all three read it from here,
+    so none of them can disagree about which vector wins. The browser has the same rule in one
+    place (``web/lib/exposure.ts``). Every row has ``company_id``, ``name``, ``ticker`` and
+    ``weight_bp``; only the filed rows carry ``asset_cat``, so a caller that needs the asset
+    class reads ``holdings`` itself.
+    """
+    block = document.get("exposure")
+    if isinstance(block, dict) and block.get("holdings"):
+        return block["holdings"]
+    return document.get("holdings") or []
+
+
+def exposure_view(document: dict[str, Any]) -> dict[str, Any]:
+    """The document as a reader should see it when it has an ``exposure`` view (ADR-0032).
+
+    Returns the **same object** when there is none, so every fund without a placed swap is
+    untouched. Otherwise ``holdings``, ``coverage_pct``, ``metrics`` and the category and
+    identification splits become the exposure view's, derived by the same helpers the build
+    uses so they cannot disagree with it; the rows as filed stay in ``as_filed_holdings``. The
+    browser does the same in ``web/lib/exposure.ts``, and the fund page generator calls this
+    once at the top so every section of one page reads one vector.
+    """
+    block = document.get("exposure")
+    if not (isinstance(block, dict) and block.get("holdings")):
+        return document
+    rows = [
+        holding_row(
+            company_id=row["company_id"],
+            name=row["name"],
+            ticker=row.get("ticker"),
+            asset_cat="equity",
+            weight_bp=int(row["weight_bp"]),
+            identified=True,
+        )
+        for row in block["holdings"]
+    ]
+    return {
+        **document,
+        "as_filed_holdings": document.get("holdings"),
+        "holdings": rows,
+        "coverage_pct": block["coverage_pct"],
+        "metrics": block["metrics"],
+        **category_fields(rows),
+        **identified_fields(rows),
+        "warnings": [code for code in document.get("warnings") or [] if code != "cash_or_derivative"],
+    }
+
+
+def with_exposure(document: dict[str, Any], block: dict[str, Any] | None) -> dict[str, Any]:
+    """A fund document carrying its ``exposure`` view (ADR-0032), or the document unchanged.
+
+    Additive to schema 1 and **present only when a single-name equity swap was placed**, so a
+    fund without one publishes the bytes it published before. Inserted positionally, before
+    ``warnings``, because the key order is the contract's and is hashed; a ``None`` block is a
+    no-op rather than a ``null`` key, which is what keeps "absence" the one meaning of "none".
+    """
+    if not block:
+        return document
+    published: dict[str, Any] = {}
+    for key, value in document.items():
+        if key == "warnings":
+            published["exposure"] = block
+        if key != "exposure":
+            published[key] = value
+    return published
+
+
 def attach_fund_of_funds(
     document: dict[str, Any],
     *,
@@ -355,5 +428,9 @@ def attach_fund_of_funds(
         rebuilt["components"] = components
     if lookthrough is not None:
         rebuilt["lookthrough"] = lookthrough
+    # The exposure view is a property of the filing's own rows (ADR-0032), not of the
+    # composition, so a flattened wrapper keeps the block it was built with.
+    if document.get("exposure"):
+        rebuilt["exposure"] = document["exposure"]
     rebuilt["warnings"] = warnings if warnings is not None else document["warnings"]
     return rebuilt
