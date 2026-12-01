@@ -183,6 +183,7 @@ checklist a UI change is verified against, including the browser check at 1280×
   source (see `xray-project-conventions` invariant I5).
 - **Verify before you push.** A commit that claims to work must have a command
   and exit code behind it in the same session.
+- **Never edit tests to make them pass.** A test altered to fit failing code stops testing the code. Never weaken assertions, widen tolerances, skip/delete tests, or rewrite fixtures to clear a red check — fix the implementation, or stop and escalate if an existing test conflicts with an explicit, operator-approved spec/ADR change (cited in the PR for independent review).
 - **Do not amend or rebase commits that are already pushed** to `main`.
 
 ## Hooks
@@ -221,5 +222,6 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath \
 Added 2026-10-28 to give agents a working git surface for this repo; updated
 2026-11-01 with the commit-provenance contract and the three landing tiers, and
 2026-11-02 with merge-by-default: a deploy-tier PR is merged by the agent as soon as
-its evidence is true, not handed back for approval. It is a plain-language rule file,
+its evidence is true, not handed back for approval. Updated 2026-12-01 with the
+test-integrity hard rule ("never edit tests to make them pass"). It is a plain-language rule file,
 not a build artifact; keep it current when the workflow changes.
