@@ -1447,12 +1447,15 @@ def _swap_exposure_note(fund: dict) -> str:
         # ADR-0033: a leveraged fund's weights are per dollar invested, and the page says so and
         # says by how much, because 100% in one stock would otherwise read as a plain holding.
         leverage = float(block.get("leverage") or 0)
+        # The total is read from the rows, not asserted: swaps the release could not name stay in
+        # the divisor, so a fund with some of them adds up to less than 100% and the page says so.
+        shown_bp = sum(int(row.get("weight_bp") or 0) for row in rows)
         return (
             '<p class="answer__note">'
             f"This fund is leveraged about <strong>{leverage:.2f} times</strong>: it holds "
             f"{leverage:.2f} dollars of exposure, through {_plural(placed, 'total return swap')} "
-            "and shares, for each dollar invested. Weights are shown per dollar invested, so they "
-            "add up to about 100%."
+            "and shares, for each dollar invested. Weights are shown per dollar invested, and the "
+            f"ones listed add up to {pct(shown_bp)}."
             + _unplaced_swap_sentence(block)
             + "</p>"
         )

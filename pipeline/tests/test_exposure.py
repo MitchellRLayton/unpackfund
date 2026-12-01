@@ -627,3 +627,24 @@ def test_the_page_says_a_leveraged_fund_is_per_dollar_invested():
     assert "leveraged about <strong>2.00 times</strong>" in html
     assert "per dollar invested" in html
     assert "50.00%" in html  # Apple and Alphabet, half a dollar each
+    assert "the ones listed add up to 100.00%" in html
+
+
+def test_the_leveraged_note_reports_the_total_when_some_swaps_could_not_be_named():
+    """Apple and Alphabet 20,000 bp of NAV plus a 50,000 notional swap the ladder refuses (500 bp):
+    leverage 20,500 / 10,000 = 2.05, scale 0.487805. Each company: direct 500 → 244, swap 9,500 →
+    4,634, so 4,878 bp each and 9,756 bp listed, not 100%."""
+    from pipeline import fund_pages
+
+    rows = _leveraged_rows()[:-1] + [
+        _swap("UNKNOWN CO", 0, 50_000, ref=("Totally Unknown Co", "ZZZZ")),
+        _row("TREASURY BILL", None, 900_000, asset_cat="DBT", issuer="UST", units="PA"),
+    ]
+    filing, _filed, result = _run(rows)
+    assert result.block["leverage"] == 2.05
+    assert sum(r["weight_bp"] for r in result.block["holdings"]) == 9756
+    document = artifact.with_exposure(
+        fixtures.sample_document(filing, fixtures.sample_index()), result.block
+    )
+    html = fund_pages.render_page(document, issuer_funds=[])
+    assert "the ones listed add up to 97.56%" in html
