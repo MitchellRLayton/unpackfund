@@ -27,7 +27,12 @@
 
 import { write } from "@/lib/fragment-store";
 
-import { EXAMPLE_ENTRIES, EXAMPLE_TICKERS } from "./example";
+import {
+  EXAMPLE_DESCRIPTION,
+  EXAMPLE_ENTRIES,
+  EXAMPLE_NAME,
+  EXAMPLE_TICKERS,
+} from "./example";
 import { openPasteBox } from "./HoldingsPane";
 import styles from "./Workspace.module.css";
 
@@ -58,6 +63,10 @@ export function EmptyState({ onReveal }: { onReveal: (then?: () => void) => void
           <button type="button" className="btn" onClick={() => onReveal(openPasteBox)}>
             Paste a list
           </button>
+        </div>
+        <div className={styles.exampleMeta}>
+          <p className={styles.exampleName}>{EXAMPLE_NAME}</p>
+          <p className={styles.exampleDescription}>{EXAMPLE_DESCRIPTION}</p>
         </div>
         <ul className={styles.exampleRows}>
           {EXAMPLE_TICKERS.map((ticker) => (

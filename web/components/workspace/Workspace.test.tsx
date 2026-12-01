@@ -25,7 +25,7 @@ import type { WorkspaceModel } from "@/lib/use-workspace";
 import type { Lens } from "@/lib/view-fragment";
 
 import { Workspace } from "./Workspace";
-import { EXAMPLE_TICKERS } from "./example";
+import { EXAMPLE_DESCRIPTION, EXAMPLE_NAME, EXAMPLE_TICKERS } from "./example";
 
 /**
  * The workspace shell, driven through a hand-built model.
@@ -161,33 +161,33 @@ const FUNDS = [VTI, VXUS, BND];
  * the funds' real portfolios.
  */
 const EXAMPLE_FUNDS = [
-  fund("QQQ", 100, [
-    ["c_apple", 5_000],
-    ["c_msft", 5_000],
-  ]),
   fund("VOO", 100, [
     ["c_apple", 6_000],
     ["c_nvda", 4_000],
   ]),
-  fund("SMH", 100, [
-    ["c_nvda", 8_000],
-    ["c_tsmc", 2_000],
+  fund("QQQM", 100, [
+    ["c_apple", 5_000],
+    ["c_msft", 5_000],
+  ]),
+  fund("SCHG", 100, [
+    ["c_msft", 6_000],
+    ["c_nvda", 4_000],
   ]),
   fund("VGT", 100, [
     ["c_msft", 6_000],
     ["c_apple", 4_000],
   ]),
-  fund("RSPT", 100, [
-    ["c_nvda", 5_000],
+  fund("SCHD", 100, [
+    ["c_apple", 5_000],
     ["c_nestle", 5_000],
   ]),
-  fund("ARKK", 100, [
-    ["c_tsmc", 5_000],
-    ["c_samsung", 5_000],
+  fund("VTI", 100, [
+    ["c_msft", 5_000],
+    ["c_nvda", 5_000],
   ]),
-  fund("ALAI", 100, [
-    ["c_samsung", 4_000],
-    ["c_msft", 6_000],
+  fund("SMH", 100, [
+    ["c_nvda", 8_000],
+    ["c_tsmc", 2_000],
   ]),
 ];
 
@@ -1012,13 +1012,15 @@ describe("Workspace — the holdings pane and the lenses", () => {
       .closest(".empty");
     expect(card).not.toBeNull();
 
-    // Tickers only: the percentages arrive with the holdings pane after "Open the
-    // example", not before the visitor has chosen anything.
+    // Name, description, and tickers appear; percentages arrive only after opening.
+    expect(card?.textContent).toContain(EXAMPLE_NAME);
+    expect(card?.textContent).toContain(EXAMPLE_DESCRIPTION);
     const chips = Array.from(card?.querySelectorAll(".chip") ?? []).map((chip) =>
       chip.textContent?.trim(),
     );
     expect(chips).toEqual([...EXAMPLE_TICKERS]);
-    expect(card?.textContent).not.toContain("14.29%");
+    expect(card?.textContent).not.toContain("30%");
+    expect(card?.textContent).not.toContain("30.00%");
   });
 
   it("leaves the empty state out once the portfolio has entries", () => {
