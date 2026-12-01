@@ -84,7 +84,7 @@ function swapFund(withExposure: boolean): FundDocument {
                 ticker: "GOOGL",
                 weight_bp: 5500,
                 direct_bp: 500,
-                swap_bp: 2500,
+                swap_bp: 5000,
               },
               {
                 company_id: "c_aapl",
@@ -92,7 +92,7 @@ function swapFund(withExposure: boolean): FundDocument {
                 ticker: "AAPL",
                 weight_bp: 4000,
                 direct_bp: 500,
-                swap_bp: 1500,
+                swap_bp: 3500,
               },
             ],
           },
@@ -105,6 +105,12 @@ describe("applyExposure", () => {
   it("returns the very same object when the fund has no exposure view", () => {
     const plain = swapFund(false);
     expect(applyExposure(plain)).toBe(plain);
+  });
+
+  it("builds a fixture whose every row reconciles: weight = direct + swap", () => {
+    for (const row of swapFund(true).exposure?.holdings ?? []) {
+      expect(row.weight_bp).toBe(row.direct_bp + row.swap_bp);
+    }
   });
 
   it("makes the exposure rows the fund's holdings and keeps the filed rows", () => {
