@@ -470,13 +470,65 @@ def _withheld(rows):
     return result.withheld, result.block
 
 
-def test_a_leveraged_fund_keeps_its_filed_vector():
-    """2x single-stock ETFs are 202 of the 297 series the cache pass would have published, at
-    ~200% exposure. 500 + 15,000 = 15,500 bp is over the 10,500 band."""
+def _leveraged_rows():
+    """A 2x two-stock ETF: Apple and Alphabet each 5% shares + 95% notional = 100% of NAV, so 200%
+    of NAV in all. T-bills are the balance: 1,000,000 − 50,000 − 50,000 = 900,000."""
+    return [
+        _row("Apple Inc", "AAPL", 50_000),
+        _row("Alphabet Inc.", "GOOGL", 50_000),
+        _swap("APPLE 2X", 0, 950_000, ref=APPLE),
+        _swap("ALPHABET 2X", 0, 950_000, ref=ALPHABET),
+        _row("TREASURY BILL", None, 900_000, asset_cat="DBT", issuer="UST", units="PA"),
+    ]
+
+
+def test_a_leveraged_fund_is_shown_per_dollar_invested():
+    """ADR-0033. Company exposure 10,000 + 10,000 = 20,000 bp = 2.0x net assets, over the 10,500
+    band, so each row is divided by 2: Apple 5% + 95% = 100% of NAV → 50% of a dollar invested
+    (direct 250, swap 4,750), the same for Alphabet. The rows sum to 10,000 bp."""
+    _filing_, _filed, result = _run(_leveraged_rows())
+    block = result.block
+    assert block is not None and result.withheld is None
+    assert block["basis"] == "invested" and block["leverage"] == 2.0
+    assert [(r["ticker"], r["weight_bp"], r["direct_bp"], r["swap_bp"]) for r in block["holdings"]] == [
+        ("GOOGL", 5000, 250, 4750),
+        ("AAPL", 5000, 250, 4750),
+    ]
+    assert sum(r["weight_bp"] for r in block["holdings"]) == 10_000
+    # The NAV-basis figures stay on the NAV basis, so they can be checked against the filing:
+    assert block["notional_placed_bp"] == 19_000 and block["gross_notional_bp"] == 19_000
+    assert block["collateral_bp"] == 9000
+    assert block["coverage_pct"] == 100.0
+    assert block["metrics"]["hhi"] == pytest.approx(0.5)  # 0.5² + 0.5²
+    assert block["metrics"]["effective_n"] == pytest.approx(2.0)
+    assert block["metrics"]["top10_pct"] == 100.0
+
+
+def test_a_fund_inside_the_band_is_not_rescaled():
+    _filing_, _filed, result = _run(_base_rows())
+    assert result.block["basis"] == "nav" and result.block["leverage"] == 0.95  # 9,500 bp
+
+
+def test_a_single_stock_one_and_a_half_times_fund_sums_to_a_dollar():
+    """Apple 5% + 150% = 155% of NAV: leverage 1.55, scale 10,000 / 15,500 = 0.645161. Direct
+    500 → 322.6 → 323 and swap 15,000 → 9,677.4 → 9,677 give a row of 10,000 bp: all Apple."""
     rows = [
         _row("Apple Inc", "AAPL", 50_000),
         _swap("APPLE 1.5X", 0, 1_500_000, ref=APPLE),
         _row("TREASURY BILL", None, 950_000, asset_cat="DBT", issuer="UST", units="PA"),
+    ]
+    _filing_, _filed, result = _run(rows)
+    (row,) = result.block["holdings"]
+    assert (row["weight_bp"], row["direct_bp"], row["swap_bp"]) == (10_000, 323, 9677)
+    assert result.block["leverage"] == 1.55
+
+
+def test_more_than_five_times_net_assets_keeps_the_filed_vector():
+    """Apple 50% shares + 490% notional = 540%: over the 5x ceiling, nothing is published."""
+    rows = [
+        _row("Apple Inc", "AAPL", 500_000),
+        _swap("APPLE 4.9X", 0, 4_900_000, ref=APPLE),
+        _row("TREASURY BILL", None, 500_000, asset_cat="DBT", issuer="UST", units="PA"),
     ]
     assert _withheld(rows) == ("exposure_over_band", None)
 
@@ -526,3 +578,52 @@ def test_an_index_swap_named_like_a_company_is_not_placed_on_that_company():
     assert {r["ticker"]: r["weight_bp"] for r in result.block["holdings"]} == {
         "GOOGL": 5500, "AAPL": 4000,
     }
+
+
+# --- the validator and the page for a leveraged (per-dollar) view -----------------------------
+
+
+def _leveraged_document():
+    filing, _filed, result = _run(_leveraged_rows())
+    document = fixtures.sample_document(filing, fixtures.sample_index())
+    return artifact.with_exposure(document, result.block)
+
+
+def test_a_well_formed_leveraged_block_passes_the_whole_validator(monkeypatch, capsys):
+    from pipeline.validate import Report, _check_fund
+
+    built = _built(monkeypatch, _leveraged_rows())
+    assert built.document["exposure"]["basis"] == "invested"
+    report = Report()
+    _check_fund(built.document, report)
+    assert report.failures == 0, capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "mutate, named",
+    [
+        (lambda b: b.update(leverage=3.0), "exposure.leverage"),
+        (lambda b: b.update(basis="nav"), "exposure.notional_placed_bp"),
+        (lambda b: b.update(leverage=1.0), "exposure.leverage"),
+        (lambda b: b.update(basis="other"), "exposure.basis"),
+        (
+            lambda b: [r.update(weight_bp=r["weight_bp"] * 2, swap_bp=r["swap_bp"] * 2 + r["direct_bp"] * 2 - r["direct_bp"]) for r in b["holdings"]],
+            "exposure.invested",
+        ),
+    ],
+)
+def test_each_seeded_leveraged_error_is_caught(mutate, named):
+    import copy
+
+    document = copy.deepcopy(_leveraged_document())
+    mutate(document["exposure"])
+    assert named in _failed_paths(document)
+
+
+def test_the_page_says_a_leveraged_fund_is_per_dollar_invested():
+    from pipeline import fund_pages
+
+    html = fund_pages.render_page(_leveraged_document(), issuer_funds=[])
+    assert "leveraged about <strong>2.00 times</strong>" in html
+    assert "per dollar invested" in html
+    assert "50.00%" in html  # Apple and Alphabet, half a dollar each

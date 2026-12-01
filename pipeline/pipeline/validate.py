@@ -90,6 +90,7 @@ EXPOSURE_METHOD = "single_name_swap_v1"
 EXPOSURE_MAX_GROSS_BP = 50_000  # 5x net assets of swap exposure
 EXPOSURE_MIN_SWAP_GROSS_BP = 5_000  # sized swaps must be at least half of net assets
 EXPOSURE_BAND_BP = (9_000, 10_500)  # company exposure + unplaced sized notional, % of NAV x 100
+EXPOSURE_MAX_LEVERAGE = 5.0  # a leveraged view (basis "invested") is published up to 5x
 EXPOSURE_DIRECT_TOLERANCE_BP = 3  # allocation rounding between the filed and exposure vectors
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RELEASE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d+)?$")
@@ -675,6 +676,14 @@ def _check_exposure(document: dict, report: Report) -> None:
         if isinstance(block.get(field), bool) or not isinstance(block.get(field), int):
             report.fail(f"{where}.{field}", f"{block.get(field)!r} is not an integer")
             return
+    leverage = block.get("leverage")
+    if block.get("basis") not in ("nav", "invested") or isinstance(leverage, bool) or not isinstance(leverage, (int, float)) or leverage <= 0:
+        report.fail(f"{where}.basis", f"basis {block.get('basis')!r}, leverage {leverage!r}")
+        return
+    invested = block["basis"] == "invested"
+    # ADR-0033: a leveraged fund's rows are divided by its leverage, so every NAV-basis figure the
+    # block also carries is compared to the rows at this scale.
+    scale = 1 / leverage if invested else 1.0
     if block["swap_rows_placed"] < 1 or block["swap_rows_unplaced"] < 0:
         report.fail(f"{where}.swap_rows", "a published view places at least one swap")
         return
@@ -710,7 +719,7 @@ def _check_exposure(document: dict, report: Report) -> None:
     # The placed swaps' net notional is the sum of the swap parts, to the rounding of one
     # basis point per company.
     swap_total = sum(row["swap_bp"] for row in rows)
-    if abs(swap_total - block["notional_placed_bp"]) > len(rows):
+    if abs(swap_total - block["notional_placed_bp"] * scale) > len(rows) + 2:
         report.fail(
             f"{where}.notional_placed_bp",
             f"swap parts sum to {swap_total} bp, block says {block['notional_placed_bp']}",
@@ -718,11 +727,11 @@ def _check_exposure(document: dict, report: Report) -> None:
     # A unit error in a notional shows up as an absurd gross; the builder withholds the view
     # past this band, so a published one past it is a bug (or a hand edit).
     gross = sum(abs(row["swap_bp"]) for row in rows)
-    if gross > EXPOSURE_MAX_GROSS_BP or block["gross_notional_bp"] > EXPOSURE_MAX_GROSS_BP:
+    if gross > EXPOSURE_MAX_GROSS_BP * scale + len(rows) or block["gross_notional_bp"] > EXPOSURE_MAX_GROSS_BP:
         report.fail(f"{where}.gross", f"{gross} bp of swap exposure is over the band")
     # The gross placed notional bounds the net and the per-company parts (a long and a short on
     # one company net inside a row), to the rounding of one basis point per company.
-    if block["gross_notional_bp"] + len(rows) < max(abs(block["notional_placed_bp"]), gross):
+    if block["gross_notional_bp"] * scale + len(rows) + 2 < max(abs(block["notional_placed_bp"]) * scale, gross):
         report.fail(
             f"{where}.gross_notional_bp",
             f"{block['gross_notional_bp']} is below the net {block['notional_placed_bp']} / parts {gross}",
@@ -741,13 +750,24 @@ def _check_exposure(document: dict, report: Report) -> None:
         block["unplaced_notional_bp"] > 0 and block["swap_rows_unplaced"] < 1
     ):
         report.fail(f"{where}.unplaced_notional_bp", "sized unplaced notional with no unplaced swap")
-    explained = attributed + block["unplaced_notional_bp"]
-    if not EXPOSURE_BAND_BP[0] <= explained <= EXPOSURE_BAND_BP[1]:
+    # Explained exposure, back on the NAV basis: the rows un-scaled, plus the unplaced notional.
+    explained = attributed / scale + block["unplaced_notional_bp"]
+    if invested:
+        # Leveraged: above the band, at most 5x, and the leverage the block states must be the one
+        # its own rows imply (to the rounding of the scaled parts).
+        if not EXPOSURE_BAND_BP[1] < leverage * 10_000 <= EXPOSURE_MAX_LEVERAGE * 10_000:
+            report.fail(f"{where}.leverage", f"{leverage} is not above the band and at most {EXPOSURE_MAX_LEVERAGE}x")
+        if abs(explained - leverage * 10_000) > (len(rows) + 2) * leverage + 5:
+            report.fail(
+                f"{where}.invested",
+                f"rows imply {explained:.0f} bp of exposure, the block states leverage {leverage}",
+            )
+    elif not EXPOSURE_BAND_BP[0] <= explained <= EXPOSURE_BAND_BP[1]:
         report.fail(
             f"{where}.band",
-            f"{explained} bp explained is outside {EXPOSURE_BAND_BP}: a leveraged or part-cash fund keeps its filed vector",
+            f"{explained:.0f} bp explained is outside {EXPOSURE_BAND_BP}: a part-cash or over-band fund keeps its filed vector",
         )
-    book = attributed + abs(block["unattributed_bp"]) + block["unplaced_notional_bp"]
+    book = attributed + (abs(block["unattributed_bp"]) + block["unplaced_notional_bp"]) * scale
     expected_coverage = round(100 * attributed / book, 1) if book > 0 else 0.0
     coverage = block.get("coverage_pct")
     if not isinstance(coverage, (int, float)) or abs(coverage - expected_coverage) > 0.05:
@@ -761,8 +781,21 @@ def _check_exposure(document: dict, report: Report) -> None:
             for row in document["holdings"]
             if row.get("company_id")
         }
+        # The one check that does not depend on the scale the block states about itself: the
+        # exposure, on the NAV basis, is the filed rows for these companies plus the placed net
+        # notional plus the unplaced sized notional. Leverage is that, over net assets.
+        independent = (
+            sum(filed.get(row["company_id"], 0) for row in rows)
+            + block["notional_placed_bp"]
+            + block["unplaced_notional_bp"]
+        )
+        if abs(independent - leverage * 10_000) > 4 * len(rows) + 10:
+            report.fail(
+                f"{where}.leverage",
+                f"filed rows + placed + unplaced notional is {independent} bp; the block states leverage {leverage}",
+            )
         for row in rows:
-            if abs(row["direct_bp"] - filed.get(row["company_id"], 0)) > EXPOSURE_DIRECT_TOLERANCE_BP:
+            if abs(row["direct_bp"] - filed.get(row["company_id"], 0) * scale) > EXPOSURE_DIRECT_TOLERANCE_BP + 1:
                 report.fail(
                     f"{where}.direct_bp",
                     f"{row['company_id']}: {row['direct_bp']} vs filed {filed.get(row['company_id'], 0)}",
