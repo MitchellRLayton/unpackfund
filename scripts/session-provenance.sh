@@ -779,6 +779,11 @@ $(printf '%s\n' "$_deploy" | sed 's/.*/  - `&`/')"
     _impact="- [ ] Does not touch a deploy path — merging to \`$_base\` does not publish the site."
   fi
 
+  _test_audit=""
+  if [ -f "$_top/scripts/audit_test_diff.py" ] && command -v python3 >/dev/null 2>&1; then
+    _test_audit="$(python3 "$_top/scripts/audit_test_diff.py" --repo "$_top" --base "$_base_ref" --head HEAD --format markdown 2>/dev/null || true)"
+  fi
+
   mkdir -p "$TMP_DIR"
   require_boundary "$TMP_DIR"
   _f="$TMP_DIR/pr-body.$$"
@@ -797,6 +802,9 @@ $(printf '%s\n' "$_deploy" | sed 's/.*/  - `&`/')"
     printf '## Verification\n\n'
     printf '%s\n\n' "${_evidence:-_Command, exit code, and the line it printed. A claim without one is not evidence._}"
     printf '## Production impact\n\n%s\n\n' "$_impact"
+    if [ -n "$_test_audit" ]; then
+      printf '## Test-diff audit\n\n%s\n\n' "$_test_audit"
+    fi
     printf '## Rollback\n\n'
     printf 'Revert on `%s` with `git revert -n -m 1 <merge-sha>` then `scripts/session-provenance.sh commit -m "Revert …"`' "$_base"
     printf '\n(a plain `git revert` writes a commit with no trailers, which `pre-push` refuses), or `gh pr revert` if the branch is gone.\n\n' 
