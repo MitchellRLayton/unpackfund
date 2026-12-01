@@ -306,6 +306,27 @@
 /* Worked example                                                            */
 /* ------------------------------------------------------------------------- */
 
+.exampleMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-width: 58ch;
+}
+
+.exampleName {
+  font-size: var(--text-14);
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.exampleDescription {
+  font-size: var(--text-14);
+  color: var(--graphite);
+  margin: 0;
+  line-height: 1.5;
+}
+
 .exampleLabel {
   font-size: var(--text-12);
   color: var(--graphite);

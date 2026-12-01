@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 
 /** FX-1 (example portfolio) and FX-4 (VTI vs VXUS), the brief's own fixtures (§8.4). */
 const FX1 =
-  "/#v3.WyJicCIsW1siZiIsIlFRUSIsMTQyOV0sWyJmIiwiVk9PIiwxNDI5XSxbImYiLCJTTUgiLDE0MjldLFsiZiIsIlZHVCIsMTQyOV0sWyJmIiwiUlNQVCIsMTQyOF0sWyJmIiwiQVJLSyIsMTQyOF0sWyJmIiwiQUxBSSIsMTQyOF1dXQ";
+  "/#v3.WyJicCIsW1siZiIsIlZPTyIsMzAwMF0sWyJmIiwiUVFRTSIsMjAwMF0sWyJmIiwiU0NIRyIsMTUwMF0sWyJmIiwiVkdUIiwxMDAwXSxbImYiLCJTQ0hEIiwxMDAwXSxbImYiLCJWVEkiLDEwMDBdLFsiZiIsIlNNSCIsNTAwXV1d";
 const FX4 = "/compare/#v2.eyJhIjpbWyJWVEkiLDEwMDAwXV0sImIiOltbIlZYVVMiLDEwMDAwXV19";
 
 const STATES = [
