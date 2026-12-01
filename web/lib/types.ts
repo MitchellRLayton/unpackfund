@@ -457,6 +457,8 @@ export interface FundExposure {
   swap_rows_unplaced: number;
   /** Net placed notional in bp of NAV, signed (a short subtracts). */
   notional_placed_bp: number;
+  /** Gross (absolute) placed notional in bp of NAV: a long and a short do not cancel here. */
+  gross_notional_bp: number;
   collateral_bp: number;
   unattributed_bp: number;
   /** Gross notional of swaps on one company that could not be placed; counted in `coverage_pct`. */
