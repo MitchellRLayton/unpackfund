@@ -62,6 +62,8 @@ function swapFund(withExposure: boolean): FundDocument {
       ? {
           exposure: {
             method: "single_name_swap_v1",
+            basis: "nav",
+            leverage: 0.95,
             swap_rows_placed: 3,
             swap_rows_unplaced: 0,
             notional_placed_bp: 8500,

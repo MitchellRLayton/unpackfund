@@ -1417,6 +1417,17 @@ def site_footer(source: str) -> str:
     )
 
 
+def _unplaced_swap_sentence(block: dict) -> str:
+    """The sentence for swaps that could not be counted by company, or ``""`` when there are none."""
+    unplaced = int(block.get("unplaced_notional_bp") or 0)
+    if not unplaced:
+        return ""
+    return (
+        f" {_plural(int(block.get('swap_rows_unplaced') or 0), 'swap')} could not be counted "
+        f"by company; those whose size is stated come to about {pct(unplaced)} of the fund."
+    )
+
+
 def _swap_exposure_note(fund: dict) -> str:
     """The sentence that says a page's weights include swaps, or ``""`` for any other fund.
 
@@ -1432,6 +1443,19 @@ def _swap_exposure_note(fund: dict) -> str:
     direct_bp = sum(int(row.get("direct_bp") or 0) for row in rows)
     placed = int(block.get("swap_rows_placed") or 0)
     collateral = int(block.get("collateral_bp") or 0)
+    if block.get("basis") == "invested":
+        # ADR-0033: a leveraged fund's weights are per dollar invested, and the page says so and
+        # says by how much, because 100% in one stock would otherwise read as a plain holding.
+        leverage = float(block.get("leverage") or 0)
+        return (
+            '<p class="answer__note">'
+            f"This fund is leveraged about <strong>{leverage:.2f} times</strong>: it holds "
+            f"{leverage:.2f} dollars of exposure, through {_plural(placed, 'total return swap')} "
+            "and shares, for each dollar invested. Weights are shown per dollar invested, so they "
+            "add up to about 100%."
+            + _unplaced_swap_sentence(block)
+            + "</p>"
+        )
     parts = [
         f"Weights include <strong>{_plural(placed, 'total return swap')}</strong>, counted at "
         f"their notional value: <strong>{pct(direct_bp)}</strong> of the fund is shares and "
@@ -1442,13 +1466,8 @@ def _swap_exposure_note(fund: dict) -> str:
             f"A further {pct(collateral)} is Treasury bills and cash that back the swaps, and "
             "is not shown as a holding."
         )
-    unplaced = int(block.get("unplaced_notional_bp") or 0)
-    if unplaced:
-        parts.append(
-            f"{_plural(int(block.get('swap_rows_unplaced') or 0), 'swap')} could not be counted "
-            f"by company; those whose size is stated come to about {pct(unplaced)} of the fund."
-        )
-    return '<p class="answer__note">' + " ".join(parts) + "</p>"
+    parts.append(_unplaced_swap_sentence(block).strip())
+    return '<p class="answer__note">' + " ".join(p for p in parts if p) + "</p>"
 
 
 def render_page(

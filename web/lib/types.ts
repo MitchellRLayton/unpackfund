@@ -453,6 +453,13 @@ export interface ExposureRow {
  */
 export interface FundExposure {
   method: string;
+  /**
+   * `nav`: rows are shares of net assets. `invested`: the fund is leveraged and every row is divided
+   * by `leverage`, so rows are shares of one dollar invested and sum to about 100% (ADR-0033).
+   */
+  basis: "nav" | "invested";
+  /** Company exposure plus unplaced sized notional, as a multiple of net assets. */
+  leverage: number;
   swap_rows_placed: number;
   swap_rows_unplaced: number;
   /** Net placed notional in bp of NAV, signed (a short subtracts). */

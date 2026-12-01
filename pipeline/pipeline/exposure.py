@@ -58,6 +58,13 @@ MAX_GROSS_NOTIONAL_MULTIPLE = 5.0
 #:   their own and keep their filed vector until they have one.
 MIN_SWAP_GROSS_BP = 5_000
 BAND_BP = (9_000, 10_500)
+#: A fund whose company exposure plus unplaced sized notional is above ``BAND_BP[1]`` is
+#: leveraged. It is shown **per dollar invested** (operator, 2026-11-30): every row is divided by
+#: the fund's leverage so a 2x Apple fund reads as 100% Apple, with the leverage stated. Above
+#: ``MAX_LEVERAGE_BP`` (5x) nothing is published.
+MAX_LEVERAGE_BP = 50_000
+BASIS_NAV = "nav"
+BASIS_INVESTED = "invested"
 
 #: Registered-fund positions above this share of NAV withhold the view. The view treats a fund
 #: position as the swaps' collateral (a cash-management ETF, as in MAGS at 6.8%) and does not
@@ -292,13 +299,37 @@ def build(
         result.withheld = "negative_exposure"
         return result
     explained_bp = attributed + unplaced_bp
-    if explained_bp > BAND_BP[1]:
+    if explained_bp > MAX_LEVERAGE_BP:
         result.withheld = "exposure_over_band"
         return result
     if explained_bp < BAND_BP[0]:
         result.withheld = "exposure_under_band"
         return result
+    # Coverage is a ratio, so it is measured on the NAV-basis numbers and is the same after any
+    # rescaling below.
     book = attributed + abs(unattributed_bp) + unplaced_bp
+    coverage_pct = round(100 * attributed / book, 1) if book > 0 else 0.0
+
+    # Per dollar invested: a leveraged fund's rows are divided by its leverage, so they sum to
+    # about 10,000 bp whatever the multiple. Direct and swap parts are scaled separately and
+    # ``weight_bp`` is their sum, so every row still reconciles exactly.
+    leverage = round(explained_bp / BP_PER_UNIT, 4)
+    basis_name = BASIS_NAV
+    if explained_bp > BAND_BP[1]:
+        scale = BP_PER_UNIT / explained_bp
+        basis_name = BASIS_INVESTED
+        rows = [
+            ExposureRow(
+                company_id=r.company_id,
+                name=r.name,
+                ticker=r.ticker,
+                weight_bp=round(r.direct_bp * scale) + round(r.swap_bp * scale),
+                direct_bp=round(r.direct_bp * scale),
+                swap_bp=round(r.swap_bp * scale),
+            )
+            for r in rows
+        ]
+        rows.sort(key=lambda r: (-r.weight_bp, identifiers.public_name(r.name).upper()))
     published = [
         FundHolding(
             company_id=r.company_id,
@@ -312,6 +343,11 @@ def build(
     ]
     result.block = {
         "method": METHOD,
+        # ``nav``: rows are shares of net assets. ``invested``: the fund is leveraged and every
+        # row is divided by ``leverage``, so rows are shares of a dollar invested (ADR-0033).
+        "basis": basis_name,
+        # Company exposure plus unplaced sized notional, as a multiple of net assets.
+        "leverage": leverage,
         "swap_rows_placed": result.placed,
         "swap_rows_unplaced": result.unplaced,
         "notional_placed_bp": round(net_notional / basis * BP_PER_UNIT),
@@ -324,7 +360,7 @@ def build(
         # refused the reference, or the leg was not stated). Not in ``holdings``; counted in
         # ``coverage_pct`` so the view never claims more than it explains.
         "unplaced_notional_bp": unplaced_bp,
-        "coverage_pct": round(100 * attributed / book, 1) if book > 0 else 0.0,
+        "coverage_pct": coverage_pct,
         "metrics": weights.metrics(published),
         "holdings": [
             {
