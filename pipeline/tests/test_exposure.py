@@ -5,15 +5,16 @@ The fund has net assets of 1,000,000. Its rows (value → weight):
 
     Apple direct            50,000   →  500 bp
     Alphabet direct         50,000   →  500 bp
-    swap A  Apple    long  200,000 notional, unrealised +10,000
-    swap B  Alphabet long  250,000 notional, unrealised −20,000   (losing money, still long)
+    swap A  Apple    long  400,000 notional, unrealised +10,000
+    swap B  Alphabet long  500,000 notional, unrealised −20,000   (losing money, still long)
     swap C  Apple   short   50,000 notional, unrealised  +2,000   (fund pays the stock's return)
     T-bills                908,000   (the balance: 1,000,000 − 50,000 − 50,000 − 10,000 + 20,000 − 2,000)
 
-    Apple exposure     5% + 20% − 5% = 20%   → 2,000 bp   (direct 500, swap 1,500)
-    Alphabet exposure  5% + 25%      = 30%   → 3,000 bp   (direct 500, swap 2,500)
-    net notional placed (200,000 + 250,000 − 50,000) / 1,000,000 = 40% → 4,000 bp
-    HHI 0.2² + 0.3² = 0.13 → effective N 1 / 0.13 = 7.692308; top-10 = 50.0
+    Apple exposure     5% + 40% − 5% = 40%   → 4,000 bp   (direct 500, swap 3,500)
+    Alphabet exposure  5% + 50%      = 55%   → 5,500 bp   (direct 500, swap 5,000)
+    company exposure 4,000 + 5,500 = 9,500 bp, inside the 9,000-10,500 band
+    net notional placed (400,000 + 500,000 − 50,000) / 1,000,000 = 85% → 8,500 bp; gross 950,000 → 9,500 bp
+    HHI 0.4² + 0.55² = 0.16 + 0.3025 = 0.4625 → effective N 1 / 0.4625 = 2.162162; top-10 = 95.0
     T-bills are collateral: 908,000 / 1,000,000 → 9,080 bp, outside the coverage denominator.
 """
 
@@ -45,9 +46,10 @@ def _swap(title, value, notional, *, ref, legs="receive", cur="USD") -> str:
         reference = "<indexBasketInfo><indexName>Some Index</indexName></indexBasketInfo>"
     else:
         name, ticker = ref
+        ticker_xml = f'<ticker value="{ticker}"/>' if ticker else ""
         reference = (
             f"<otherRefInst><issuerName>{name}</issuerName><issueTitle>{name}</issueTitle>"
-            f'<identifiers><ticker value="{ticker}"/></identifiers></otherRefInst>'
+            f"<identifiers>{ticker_xml}</identifiers></otherRefInst>"
         )
     other = '<otherRecDesc fixedOrFloating="Other">UNDERLYING RETURN</otherRecDesc>'
     rate = '<floatingPmntDesc fixedOrFloating="Floating" floatingRtIndex="OBFR01 INDEX"/>'
@@ -100,8 +102,8 @@ def _base_rows() -> list[str]:
     return [
         _row("Apple Inc", "AAPL", 50_000),
         _row("Alphabet Inc.", "GOOGL", 50_000),
-        _swap("APPLE SWAP A", 10_000, 200_000, ref=APPLE),
-        _swap("ALPHABET SWAP B", -20_000, 250_000, ref=ALPHABET),
+        _swap("APPLE SWAP A", 10_000, 400_000, ref=APPLE),
+        _swap("ALPHABET SWAP B", -20_000, 500_000, ref=ALPHABET),
         _swap("APPLE SWAP C", 2_000, 50_000, ref=APPLE, legs="pay"),
         _row("TREASURY BILL", None, 908_000, asset_cat="DBT", issuer="UST", units="PA"),
     ]
@@ -122,8 +124,8 @@ def test_parser_reads_the_swap_the_way_the_filing_states_it():
     filing = _filing(_base_rows())
     swaps = [h for h in filing.holdings if h.deriv_cat == "SWP"]
     assert [(s.notional_usd, s.swap_leg, s.swap_ref.kind, s.swap_ref.ticker) for s in swaps] == [
-        (200_000.0, "receive", "single", "AAPL"),
-        (250_000.0, "receive", "single", "GOOGL"),
+        (400_000.0, "receive", "single", "AAPL"),
+        (500_000.0, "receive", "single", "GOOGL"),
         (50_000.0, "pay", "single", "AAPL"),
     ]
     assert swaps[0].unrealized_usd == 10_000.0
@@ -139,33 +141,34 @@ def test_exposure_is_direct_plus_signed_notional_over_net_assets():
     block = result.block
     assert block is not None and block["method"] == "single_name_swap_v1"
     rows = {r["ticker"]: r for r in block["holdings"]}
-    # Apple 5% + 20% − 5% = 20%; Alphabet 5% + 25% = 30%, by hand.
+    # Apple 5% + 40% − 5% = 40%; Alphabet 5% + 50% = 55%, by hand.
     assert (rows["AAPL"]["weight_bp"], rows["AAPL"]["direct_bp"], rows["AAPL"]["swap_bp"]) == (
-        2000, 500, 1500,
+        4000, 500, 3500,
     )
     assert (rows["GOOGL"]["weight_bp"], rows["GOOGL"]["direct_bp"], rows["GOOGL"]["swap_bp"]) == (
-        3000, 500, 2500,
+        5500, 500, 5000,
     )
     assert [r["ticker"] for r in block["holdings"]] == ["GOOGL", "AAPL"]  # largest first
     assert block["swap_rows_placed"] == 3
-    assert block["notional_placed_bp"] == 4000  # (200k + 250k − 50k) / 1,000k
+    assert block["notional_placed_bp"] == 8500  # (400k + 500k − 50k) / 1,000k
+    assert block["gross_notional_bp"] == 9500  # (400k + 500k + 50k) / 1,000k: the short does not cancel
     assert block["collateral_bp"] == 9080  # the T-bills, not a holding
     assert block["unattributed_bp"] == 0
     assert block["unplaced_notional_bp"] == 0
     assert block["coverage_pct"] == 100.0  # collateral is outside the coverage book
     metrics = block["metrics"]
-    assert metrics["hhi"] == pytest.approx(0.13)  # 0.2² + 0.3²
-    assert metrics["effective_n"] == pytest.approx(1 / 0.13, abs=1e-6)  # 7.692308
-    assert metrics["top10_pct"] == 50.0
+    assert metrics["hhi"] == pytest.approx(0.4625)  # 0.4² + 0.55²
+    assert metrics["effective_n"] == pytest.approx(1 / 0.4625, abs=1e-6)  # 2.162162
+    assert metrics["top10_pct"] == 95.0
 
 
 def test_the_sign_comes_from_the_leg_never_from_valusd():
-    """Swap B loses money (valUSD −20,000) and is still +25% long exposure; swap C earns
+    """Swap B loses money (valUSD −20,000) and is still +50% long exposure; swap C earns
     (+2,000) and is still −5% short exposure."""
     _filing_, _filed, result = _run(_base_rows())
     rows = {r["ticker"]: r for r in result.block["holdings"]}
-    assert rows["GOOGL"]["swap_bp"] == 2500  # long, despite the loss
-    assert rows["AAPL"]["swap_bp"] == 1500  # 2,000 long − 500 short, despite the gain
+    assert rows["GOOGL"]["swap_bp"] == 5000  # long, despite the loss
+    assert rows["AAPL"]["swap_bp"] == 3500  # 4,000 long − 500 short, despite the gain
 
 
 def test_every_row_adds_up_and_the_filed_vector_is_untouched():
@@ -184,9 +187,9 @@ def test_every_row_adds_up_and_the_filed_vector_is_untouched():
 
 def test_refusals_are_counted_by_reason_and_move_no_number():
     rows = _base_rows() + [
-        _swap("BOTH LEGS", 0, 400_000, ref=APPLE, legs="both"),
+        _swap("BOTH LEGS", 0, 50_000, ref=APPLE, legs="both"),
         _swap("EURO NOTIONAL", 0, 400_000, ref=APPLE, cur="EUR"),
-        _swap("UNKNOWN CO", 0, 400_000, ref=("Totally Unknown Co", "ZZZZ")),
+        _swap("UNKNOWN CO", 0, 50_000, ref=("Totally Unknown Co", "ZZZZ")),
         _swap("INDEX SWAP", 0, 400_000, ref="index"),
     ]
     _filing_, _filed, result = _run(rows)
@@ -199,14 +202,14 @@ def test_refusals_are_counted_by_reason_and_move_no_number():
         exposure.LADDER_REFUSED: 1,
     }
     rows_by_ticker = {r["ticker"]: r["weight_bp"] for r in result.block["holdings"]}
-    assert rows_by_ticker == {"GOOGL": 3000, "AAPL": 2000}
+    assert rows_by_ticker == {"GOOGL": 5500, "AAPL": 4000}
     assert result.block["swap_rows_unplaced"] == 3
-    # The two sized refusals (leg unknown 400,000 and ladder refused 400,000) are exposure we
-    # cannot name: 800,000 / 1,000,000 = 8,000 bp. The euro swap cannot be sized, so it is not
-    # counted. Coverage is 5,000 / (5,000 + 8,000) = 38.46 → 38.5, not the 100.0 a view that
-    # forgot them would claim.
-    assert result.block["unplaced_notional_bp"] == 8000
-    assert result.block["coverage_pct"] == 38.5
+    # The two sized refusals (leg unknown 50,000 and ladder refused 50,000) are exposure we
+    # cannot name: 100,000 / 1,000,000 = 1,000 bp. The euro swap cannot be sized, so it is not
+    # counted. Coverage is 9,500 / (9,500 + 1,000) = 90.48 → 90.5, not the 100.0 a view that
+    # forgot them would claim. Explained exposure 9,500 + 1,000 = 10,500 is the top of the band.
+    assert result.block["unplaced_notional_bp"] == 1000
+    assert result.block["coverage_pct"] == 90.5
 
 
 def test_a_fund_with_no_placeable_swap_publishes_the_same_bytes():
@@ -297,6 +300,12 @@ def test_a_well_formed_exposure_block_passes_the_gate():
         (lambda b: b["holdings"][0].update(swap_bp=b["holdings"][0]["swap_bp"] + 10), "exposure.sum"),
         (lambda b: b.update(method="other"), "exposure.method"),
         (lambda b: b.update(notional_placed_bp=9_999), "exposure.notional_placed_bp"),
+        (lambda b: b.update(gross_notional_bp=100), "exposure.gross_notional_bp"),
+        (lambda b: b.update(unplaced_notional_bp=3_000, swap_rows_unplaced=1), "exposure.band"),
+        (
+            lambda b: b["holdings"][1].update(weight_bp=-1, direct_bp=-5001),
+            "exposure.negative",
+        ),
         (lambda b: b.update(coverage_pct=42.0), "exposure.coverage_pct"),
         (lambda b: b.update(unplaced_notional_bp=5000), "exposure.unplaced_notional_bp"),
         (lambda b: b["metrics"].update(hhi=0.5), "exposure.metrics"),
@@ -333,7 +342,7 @@ def test_a_swap_fund_with_real_fund_sleeves_keeps_its_filed_vector():
     rows = [
         _row("Apple Inc", "AAPL", 50_000),
         _row("Some Equity ETF", None, 300_000, asset_cat="EC", issuer="RF"),
-        _swap("APPLE SWAP", 0, 200_000, ref=APPLE),
+        _swap("APPLE SWAP", 0, 600_000, ref=APPLE),
         _row("TREASURY BILL", None, 650_000, asset_cat="DBT", issuer="UST", units="PA"),
     ]
     _filing_, _filed, result = _run(rows)
@@ -349,13 +358,13 @@ def test_the_fund_page_shows_the_exposure_and_says_what_it_is():
 
     document = _exposed_document()
     html = fund_pages.render_page(document, issuer_funds=[])
-    # Apple 20.00% and Alphabet 30.00%, not the 5.00% each the filed shares are.
-    assert "20.00%" in html and "30.00%" in html
+    # Apple 40.00% and Alphabet 55.00%, not the 5.00% each the filed shares are.
+    assert "40.00%" in html and "55.00%" in html
     assert "3 total return swaps" in html
     assert "counted at their notional value" in html
-    # direct 500 + 500 = 10.00% shares; swap 1,500 + 2,500 = 40.00%; T-bills 90.80% backing them
+    # direct 500 + 500 = 10.00% shares; swap 3,500 + 5,000 = 85.00%; T-bills 90.80% backing them
     assert "<strong>10.00%</strong> of the fund is shares" in html
-    assert "<strong>40.00%</strong> is exposure through swaps" in html
+    assert "<strong>85.00%</strong> is exposure through swaps" in html
     assert "A further 90.80% is Treasury bills and cash" in html
 
 
@@ -397,7 +406,7 @@ def test_the_builder_publishes_the_view_and_the_whole_document_validates(monkeyp
     assert "exposure" in document and built.stats["exposure"]["published"] is True
     assert built.stats["exposure"]["placed"] == 3
     rows = {r["ticker"]: r["weight_bp"] for r in document["exposure"]["holdings"]}
-    assert rows == {"GOOGL": 3000, "AAPL": 2000}
+    assert rows == {"GOOGL": 5500, "AAPL": 4000}
     # The filed vector is exactly what it was: Apple is the 5% the fund owns.
     filed = {r["ticker"]: r["weight_bp"] for r in document["holdings"] if r["company_id"]}
     assert filed == {"AAPL": 500, "GOOGL": 500}
@@ -435,8 +444,8 @@ def test_the_reverse_index_and_the_release_validator_use_the_exposure_view(tmp_p
     held = {
         row["name"]: dict(row["funds"]) for row in records.values()
     }
-    # Apple is 20.00% of this fund for anyone asking "who holds Apple", not the filed 5.00%.
-    assert held["Apple Inc"]["TEST"] == 2000
+    # Apple is 40.00% of this fund for anyone asking "who holds Apple", not the filed 5.00%.
+    assert held["Apple Inc"]["TEST"] == 4000
     failures = validate.validate(release)
     assert failures == 0, capsys.readouterr().out
 
@@ -444,10 +453,76 @@ def test_the_reverse_index_and_the_release_validator_use_the_exposure_view(tmp_p
 def test_the_page_says_when_swaps_could_not_be_counted_by_company():
     from pipeline import fund_pages
 
-    rows = _base_rows() + [_swap("UNKNOWN CO", 0, 400_000, ref=("Totally Unknown Co", "ZZZZ"))]
+    rows = _base_rows() + [_swap("UNKNOWN CO", 0, 50_000, ref=("Totally Unknown Co", "ZZZZ"))]
     filing, _filed, result = _run(rows)
     document = artifact.with_exposure(
         fixtures.sample_document(filing, fixtures.sample_index()), result.block
     )
     html = fund_pages.render_page(document, issuer_funds=[])
-    assert "1 swap could not be counted by company; those whose size is stated come to about 40.00% of the fund" in html
+    assert "1 swap could not be counted by company; those whose size is stated come to about 5.00% of the fund" in html
+
+
+# --- what the view is NOT for: each guard, from the 2026-11-30 cache pass ---------------------
+
+
+def _withheld(rows):
+    _filing_, _filed, result = _run(rows)
+    return result.withheld, result.block
+
+
+def test_a_leveraged_fund_keeps_its_filed_vector():
+    """2x single-stock ETFs are 202 of the 297 series the cache pass would have published, at
+    ~200% exposure. 500 + 15,000 = 15,500 bp is over the 10,500 band."""
+    rows = [
+        _row("Apple Inc", "AAPL", 50_000),
+        _swap("APPLE 1.5X", 0, 1_500_000, ref=APPLE),
+        _row("TREASURY BILL", None, 950_000, asset_cat="DBT", issuer="UST", units="PA"),
+    ]
+    assert _withheld(rows) == ("exposure_over_band", None)
+
+
+def test_a_part_cash_fund_keeps_its_filed_vector():
+    """500 + 6,000 = 6,500 bp is under the 9,000 band: a view would drop 35% of the fund."""
+    rows = [
+        _row("Apple Inc", "AAPL", 50_000),
+        _swap("APPLE", 0, 600_000, ref=APPLE),
+        _row("TREASURY BILL", None, 950_000, asset_cat="DBT", issuer="UST", units="PA"),
+    ]
+    assert _withheld(rows) == ("exposure_under_band", None)
+
+
+def test_a_few_basis_points_of_swaps_in_a_big_index_fund_change_nothing():
+    """Vanguard Total Stock Market carries ~10 bp of swaps. 10,000 / 1,000,000 = 1% of net
+    assets is under the 50% materiality line, so its vector is not replaced."""
+    rows = [
+        _row("Apple Inc", "AAPL", 500_000),
+        _row("Alphabet Inc.", "GOOGL", 490_000),
+        _swap("APPLE SWAP", 0, 10_000, ref=APPLE),
+        _row("CASH", None, 10_000, asset_cat="STIV", issuer="CORP", units="PA"),
+    ]
+    assert _withheld(rows) == ("swaps_immaterial", None)
+
+
+def test_a_net_short_company_exposure_keeps_the_filed_vector():
+    """Apple 5% direct − 10% short swap = −5%. The view is for long swap-built funds."""
+    rows = [
+        _row("Apple Inc", "AAPL", 50_000),
+        _row("Alphabet Inc.", "GOOGL", 50_000),
+        _swap("APPLE SHORT", 0, 100_000, ref=APPLE, legs="pay"),
+        _swap("ALPHABET LONG", 0, 800_000, ref=ALPHABET),
+        _row("TREASURY BILL", None, 900_000, asset_cat="DBT", issuer="UST", units="PA"),
+    ]
+    assert _withheld(rows) == ("negative_exposure", None)
+
+
+def test_an_index_swap_named_like_a_company_is_not_placed_on_that_company():
+    """The NASDAQ-100 Fund files its index swap as a single reference named "NASDAQ" (ticker
+    NDX). A name-only match would put the index on Nasdaq, Inc. A reference must be
+    corroborated by an identifier, so a swap carrying only a name stays unplaced."""
+    rows = _base_rows() + [_swap("NAME ONLY", 0, 50_000, ref=("Apple Inc", None))]
+    _filing_, _filed, result = _run(rows)
+    assert result.reasons[exposure.LADDER_REFUSED] == 1
+    assert result.placed == 3  # the three ticker-bearing swaps; the name-only one is refused
+    assert {r["ticker"]: r["weight_bp"] for r in result.block["holdings"]} == {
+        "GOOGL": 5500, "AAPL": 4000,
+    }

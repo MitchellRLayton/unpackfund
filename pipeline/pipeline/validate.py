@@ -88,6 +88,8 @@ WARNING_ENUM = {
 #: because a validator that imports its gate from the builder cannot disagree with it.
 EXPOSURE_METHOD = "single_name_swap_v1"
 EXPOSURE_MAX_GROSS_BP = 50_000  # 5x net assets of swap exposure
+EXPOSURE_MIN_SWAP_GROSS_BP = 5_000  # sized swaps must be at least half of net assets
+EXPOSURE_BAND_BP = (9_000, 10_500)  # company exposure + unplaced sized notional, % of NAV x 100
 EXPOSURE_DIRECT_TOLERANCE_BP = 3  # allocation rounding between the filed and exposure vectors
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RELEASE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d+)?$")
@@ -668,6 +670,7 @@ def _check_exposure(document: dict, report: Report) -> None:
         "collateral_bp",
         "unattributed_bp",
         "unplaced_notional_bp",
+        "gross_notional_bp",
     ):
         if isinstance(block.get(field), bool) or not isinstance(block.get(field), int):
             report.fail(f"{where}.{field}", f"{block.get(field)!r} is not an integer")
@@ -715,14 +718,35 @@ def _check_exposure(document: dict, report: Report) -> None:
     # A unit error in a notional shows up as an absurd gross; the builder withholds the view
     # past this band, so a published one past it is a bug (or a hand edit).
     gross = sum(abs(row["swap_bp"]) for row in rows)
-    if gross > EXPOSURE_MAX_GROSS_BP:
+    if gross > EXPOSURE_MAX_GROSS_BP or block["gross_notional_bp"] > EXPOSURE_MAX_GROSS_BP:
         report.fail(f"{where}.gross", f"{gross} bp of swap exposure is over the band")
+    # The gross placed notional bounds the net and the per-company parts (a long and a short on
+    # one company net inside a row), to the rounding of one basis point per company.
+    if block["gross_notional_bp"] + len(rows) < max(abs(block["notional_placed_bp"]), gross):
+        report.fail(
+            f"{where}.gross_notional_bp",
+            f"{block['gross_notional_bp']} is below the net {block['notional_placed_bp']} / parts {gross}",
+        )
+    if block["gross_notional_bp"] + block["unplaced_notional_bp"] < EXPOSURE_MIN_SWAP_GROSS_BP:
+        report.fail(
+            f"{where}.immaterial",
+            f"sized swaps are {block['gross_notional_bp'] + block['unplaced_notional_bp']} bp of net assets; "
+            f"the view is published from {EXPOSURE_MIN_SWAP_GROSS_BP} bp",
+        )
+    if any(row["weight_bp"] < 0 for row in rows):
+        report.fail(f"{where}.negative", "a net short company exposure is not published in this view")
 
     attributed = sum(abs(row["weight_bp"]) for row in rows)
     if block["unplaced_notional_bp"] < 0 or (
         block["unplaced_notional_bp"] > 0 and block["swap_rows_unplaced"] < 1
     ):
         report.fail(f"{where}.unplaced_notional_bp", "sized unplaced notional with no unplaced swap")
+    explained = attributed + block["unplaced_notional_bp"]
+    if not EXPOSURE_BAND_BP[0] <= explained <= EXPOSURE_BAND_BP[1]:
+        report.fail(
+            f"{where}.band",
+            f"{explained} bp explained is outside {EXPOSURE_BAND_BP}: a leveraged or part-cash fund keeps its filed vector",
+        )
     book = attributed + abs(block["unattributed_bp"]) + block["unplaced_notional_bp"]
     expected_coverage = round(100 * attributed / book, 1) if book > 0 else 0.0
     coverage = block.get("coverage_pct")

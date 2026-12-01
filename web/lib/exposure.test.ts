@@ -6,9 +6,9 @@ import type { FundDocument, Holding } from "./types";
 
 /**
  * Hand-worked, and the same fund the pipeline's `test_exposure.py` works out on paper
- * (net assets 1,000,000): Apple 5% direct + 20% long swap − 5% short swap = 20%, Alphabet
- * 5% direct + 25% long swap = 30%, T-bills 90.8% as collateral. The two suites must agree
- * on 2,000 bp and 3,000 bp, because the pipeline's reverse index and this loader are two
+ * (net assets 1,000,000): Apple 5% direct + 40% long swap − 5% short swap = 40%, Alphabet
+ * 5% direct + 50% long swap = 55%, T-bills 90.8% as collateral. The two suites must agree
+ * on 4,000 bp and 5,500 bp, because the pipeline's reverse index and this loader are two
  * renderings of one selector.
  */
 const filed: Holding[] = [
@@ -64,19 +64,25 @@ function swapFund(withExposure: boolean): FundDocument {
             method: "single_name_swap_v1",
             swap_rows_placed: 3,
             swap_rows_unplaced: 0,
-            notional_placed_bp: 4000,
+            notional_placed_bp: 8500,
+            gross_notional_bp: 9500,
             collateral_bp: 9080,
             unattributed_bp: 0,
             unplaced_notional_bp: 0,
             coverage_pct: 100,
-            // 0.2² + 0.3² = 0.13; 1 / 0.13 = 7.692308; top-10 = 50.0
-            metrics: { hhi: 0.13, hhi_pct2: 1300, effective_n: 7.692308, top10_pct: 50 },
+            // 0.4² + 0.55² = 0.4625; 1 / 0.4625 = 2.162162; top-10 = 95.0
+            metrics: {
+              hhi: 0.4625,
+              hhi_pct2: 4625,
+              effective_n: 2.162162,
+              top10_pct: 95,
+            },
             holdings: [
               {
                 company_id: "c_googl",
                 name: "Alphabet Inc.",
                 ticker: "GOOGL",
-                weight_bp: 3000,
+                weight_bp: 5500,
                 direct_bp: 500,
                 swap_bp: 2500,
               },
@@ -84,7 +90,7 @@ function swapFund(withExposure: boolean): FundDocument {
                 company_id: "c_aapl",
                 name: "Apple Inc",
                 ticker: "AAPL",
-                weight_bp: 2000,
+                weight_bp: 4000,
                 direct_bp: 500,
                 swap_bp: 1500,
               },
@@ -104,18 +110,18 @@ describe("applyExposure", () => {
   it("makes the exposure rows the fund's holdings and keeps the filed rows", () => {
     const fund = applyExposure(swapFund(true));
     expect(fund.holdings.map((h) => [h.company_id, h.weight_bp])).toEqual([
-      ["c_googl", 3000],
-      ["c_aapl", 2000],
+      ["c_googl", 5500],
+      ["c_aapl", 4000],
     ]);
     expect(fund.as_filed_holdings).toBe(filed);
     expect(fund.coverage_pct).toBe(100);
-    expect(fund.metrics.effective_n).toBe(7.692308);
+    expect(fund.metrics.effective_n).toBe(2.162162);
     // categories still sum to the published vector (ADR-0016)
-    expect(Object.values(fund.categories ?? {}).reduce((a, b) => a + b, 0)).toBe(5000);
+    expect(Object.values(fund.categories ?? {}).reduce((a, b) => a + b, 0)).toBe(9500);
     expect(fund.warnings).not.toContain("cash_or_derivative");
   });
 
-  it("moves the portfolio ledger: 100% in the fund is 20% Apple, not 5%", () => {
+  it("moves the portfolio ledger: 100% in the fund is 40% Apple, not 5%", () => {
     const asFiled = buildLedger({ funds: [swapFund(false)], weights: { SWAP: 1 } });
     const exposed = buildLedger({
       funds: [applyExposure(swapFund(true))],
@@ -124,9 +130,9 @@ describe("applyExposure", () => {
     const weight = (ledger: ReturnType<typeof buildLedger>, id: string) =>
       ledger.rows.find((row) => row.company_id === id)?.weight;
     expect(weight(asFiled, "c_aapl")).toBeCloseTo(0.05, 12);
-    expect(weight(exposed, "c_aapl")).toBeCloseTo(0.2, 12);
-    expect(weight(exposed, "c_googl")).toBeCloseTo(0.3, 12);
-    // concentration is derived from the summed exposure: 0.2² + 0.3² = 0.13
-    expect(exposed.metrics.hhi).toBeCloseTo(0.13, 12);
+    expect(weight(exposed, "c_aapl")).toBeCloseTo(0.4, 12);
+    expect(weight(exposed, "c_googl")).toBeCloseTo(0.55, 12);
+    // concentration is derived from the summed exposure: 0.4² + 0.55² = 0.4625
+    expect(exposed.metrics.hhi).toBeCloseTo(0.4625, 12);
   });
 });

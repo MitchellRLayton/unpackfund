@@ -30,7 +30,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from . import classify, gleif, identifiers
-from .companies import CompanyIndex, IdentityTable
+from .companies import RUNG_NAME, CompanyIndex, IdentityTable
 from .nport import Holding
 from . import weights
 from .weights import BP_PER_UNIT, FundHolding, WeightVector
@@ -42,6 +42,22 @@ METHOD = "single_name_swap_v1"
 #: 0.01. The band is a unit-error guard, not a leverage opinion — raising it admits a fund
 #: the filing cannot explain, which is what ADR-0032 forbids.
 MAX_GROSS_NOTIONAL_MULTIPLE = 5.0
+
+#: What a fund must look like for the view to say anything true about it (cache pass over
+#: 1,204 filings with a swap, 2026-11-30). The view replaces the fund's vector with its company
+#: rows, so it is withheld unless swaps carry a real part of the fund **and** the company
+#: exposure accounts for about the whole of net assets:
+#:
+#: * ``MIN_SWAP_GROSS_BP`` — sized single-name swaps (placed or not) must come to at least half of
+#:   net assets. Vanguard Total Stock Market carries ~10 bp of swaps; replacing its vector would
+#:   change nothing true and put the benchmark proxy on a derived path.
+#: * ``BAND_BP`` — company exposure plus the unplaced sized notional must be 90%-105% of net
+#:   assets. Over it is a leveraged fund (202 of 297 series that would otherwise publish are 2x
+#:   single-stock ETFs, shown at ~200% and breaking every weight that sums to one), under it is a
+#:   bond or long/short fund whose cash and bonds the view would drop. Both need a design of
+#:   their own and keep their filed vector until they have one.
+MIN_SWAP_GROSS_BP = 5_000
+BAND_BP = (9_000, 10_500)
 
 #: Registered-fund positions above this share of NAV withhold the view. The view treats a fund
 #: position as the swaps' collateral (a cash-management ETF, as in MAGS at 6.8%) and does not
@@ -187,9 +203,13 @@ def build(
                 [synthetic], index, basis, lag_days=lag_days, **ladder
             )
             row = single.holdings[0]
+            # A swap reference must be corroborated by an identifier, never by its name alone:
+            # an index swap is filed with the index's own name ("NASDAQ", ticker NDX) and a
+            # name-only match would place the NASDAQ-100 on Nasdaq, Inc.
+            rung = next(iter(single.rung_counts), None)
             resolved[key] = (
                 row.company_id
-                if row.company_id and row.asset_cat == classify.EQUITY
+                if row.company_id and row.asset_cat == classify.EQUITY and rung != RUNG_NAME
                 else None
             )
         return resolved[key]
@@ -226,6 +246,9 @@ def build(
         return result
     if gross_notional > MAX_GROSS_NOTIONAL_MULTIPLE * basis:
         result.withheld = "gross_notional_over_band"
+        return result
+    if (gross_notional + unplaced_notional) < MIN_SWAP_GROSS_BP / BP_PER_UNIT * basis:
+        result.withheld = "swaps_immaterial"
         return result
 
     fund_bp = sum(abs(row.weight_bp) for row in filed.holdings if row.asset_cat == classify.FUND)
@@ -265,6 +288,16 @@ def build(
     rows.sort(key=lambda r: (-r.weight_bp, identifiers.public_name(r.name).upper()))
     attributed = sum(abs(r.weight_bp) for r in rows)
     unplaced_bp = round(unplaced_notional / basis * BP_PER_UNIT)
+    if any(r.weight_bp < 0 for r in rows):
+        result.withheld = "negative_exposure"
+        return result
+    explained_bp = attributed + unplaced_bp
+    if explained_bp > BAND_BP[1]:
+        result.withheld = "exposure_over_band"
+        return result
+    if explained_bp < BAND_BP[0]:
+        result.withheld = "exposure_under_band"
+        return result
     book = attributed + abs(unattributed_bp) + unplaced_bp
     published = [
         FundHolding(
@@ -282,6 +315,9 @@ def build(
         "swap_rows_placed": result.placed,
         "swap_rows_unplaced": result.unplaced,
         "notional_placed_bp": round(net_notional / basis * BP_PER_UNIT),
+        # Gross (absolute) notional of the placed swaps. The net above lets a long and a short on
+        # one company cancel; the materiality test and the validator need the gross.
+        "gross_notional_bp": round(gross_notional / basis * BP_PER_UNIT),
         "collateral_bp": collateral_bp,
         "unattributed_bp": unattributed_bp,
         # Gross notional of swaps that name one company but could not be placed (the ladder
