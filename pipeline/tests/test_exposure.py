@@ -450,6 +450,47 @@ def test_the_reverse_index_and_the_release_validator_use_the_exposure_view(tmp_p
     assert failures == 0, capsys.readouterr().out
 
 
+APPLE_ID = "c_0000320193"
+ALPHABET_ID = "c_0001652044"
+
+
+def _swap_only_document():
+    """Alphabet is held only through a swap: it is in ``exposure`` and not in the filed rows.
+
+    NAV 1,000,000. Apple is 500 bp direct + (4,000 - 500) bp of swap = 4,000 bp. Alphabet is
+    0 bp direct + 5,500 bp of swap. The T-bill takes the rest, so the filed values add to NAV.
+    """
+    rows = [
+        _row("Apple Inc", "AAPL", 50_000),
+        _swap("APPLE SWAP A", 10_000, 400_000, ref=APPLE),
+        _swap("ALPHABET SWAP B", -20_000, 550_000, ref=ALPHABET),
+        _swap("APPLE SWAP C", 2_000, 50_000, ref=APPLE, legs="pay"),
+        _row("TREASURY BILL", None, 958_000, asset_cat="DBT", issuer="UST", units="PA"),
+    ]
+    filing, _filed, result = _run(rows)
+    return artifact.with_exposure(
+        fixtures.sample_document(filing, fixtures.sample_index()), result.block
+    )
+
+
+def test_a_swap_only_company_is_counted_by_the_manifest_and_the_validator(tmp_path, capsys):
+    import json
+
+    from pipeline import validate
+
+    document = _swap_only_document()
+    filed = {row["company_id"] for row in document["holdings"] if row["company_id"]}
+    shown = {row["company_id"]: row["weight_bp"] for row in document["exposure"]["holdings"]}
+    assert filed == {APPLE_ID}
+    assert shown == {APPLE_ID: 4000, ALPHABET_ID: 5500}
+
+    release = fixtures.write_release(tmp_path, [document])
+    manifest = json.loads((release / "manifest.json").read_text())
+    assert manifest["company_count"] == 2
+    failures = validate.validate(release)
+    assert failures == 0, capsys.readouterr().out
+
+
 def test_the_page_says_when_swaps_could_not_be_counted_by_company():
     from pipeline import fund_pages
 

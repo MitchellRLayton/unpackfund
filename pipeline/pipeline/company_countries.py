@@ -70,7 +70,7 @@ from typing import Any, Iterable, Mapping
 
 from pipeline import classification_generated, classify, gleif
 
-from .artifact import sha256_hex
+from .artifact import company_rows, sha256_hex
 
 #: Bumped only for a breaking change to this object's shape.
 SCHEMA_VERSION = 1
@@ -438,15 +438,16 @@ def edgar_country(code: str | None) -> str | None:
 def release_companies(documents: Iterable[Mapping[str, Any]]) -> set[str]:
     """Every company the release publishes a shard for.
 
-    Deliberately the same filter ``catalogue.company_objects`` applies — a row with
-    a zero weight publishes no shard — because a country placed on a company the
-    catalogue omitted is an *extra* key, and the release's projection gate refuses it
+    Deliberately the same rows and filter ``catalogue.company_objects`` applies — the
+    ADR-0032 exposure view where a document has one (``artifact.company_rows``), and no
+    shard for a zero weight — because a country placed on a company the catalogue
+    omitted is an *extra* key, and the release's projection gate refuses it
     (``validate._check_company_countries``).
     """
     return {
         row["company_id"]
         for document in documents
-        for row in document.get("holdings", ())
+        for row in company_rows(document)
         if row.get("company_id") and int(row.get("weight_bp") or 0)
     }
 
