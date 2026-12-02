@@ -27,14 +27,20 @@ import {
 } from "@/lib/format";
 
 import { CellNote, LensSection } from "./lens-chrome";
-import { MARKET_LONG } from "./lens-math";
+import { MARKET_LONG, nextSort, type SortState } from "./lens-math";
 import styles from "./OverlapLens.module.css";
 import {
   HIGH_OVERLAP_MIN,
   OVERLAP_BANDS,
+  PAIR_SORT_FIRST,
+  sortOverlapPairs,
+  sortStacked,
+  STACKED_SORT_FIRST,
   type OverlapBand,
   type OverlapPair,
+  type PairSortKey,
   type StackedCompany,
+  type StackedSortKey,
 } from "./overlap-view";
 
 /** What the table prints about a pair, beyond the numbers. */
@@ -127,6 +133,44 @@ function PairName({
       </span>
       <FundName ticker={pair.row.b} slots={slots} />
     </span>
+  );
+}
+
+/**
+ * A column header that sorts. `aria-sort` sits on the `<th>` and the arrow is drawn
+ * from it (`.table__sort` in globals.css), so a screen reader hears the direction on
+ * the header it is standing on and nothing else repeats it.
+ */
+function SortHead<K extends string>({
+  label,
+  column,
+  sort,
+  first,
+  onSort,
+  numeric = false,
+}: {
+  label: ReactNode;
+  column: K;
+  sort: SortState<K>;
+  first: SortState<K>["direction"];
+  onSort: (next: SortState<K>) => void;
+  numeric?: boolean;
+}) {
+  const active = sort.key === column;
+  return (
+    <th
+      scope="col"
+      className={numeric ? "num" : undefined}
+      aria-sort={active ? sort.direction : "none"}
+    >
+      <button
+        type="button"
+        className="table__sort"
+        onClick={() => onSort(nextSort(sort, column, first))}
+      >
+        {label}
+      </button>
+    </th>
   );
 }
 
@@ -287,21 +331,47 @@ export function HowToRead() {
 
 type Filter = "all" | "high" | "same-market";
 
-const CAPTIONS: Record<Filter, string> = {
-  all: "Every pair of your funds, largest overlap first.",
-  high: "Pairs of your funds that overlap by 50% or more, largest overlap first.",
-  "same-market":
-    "Pairs of your funds that share a dominant market, smallest overlap first.",
+const SUBJECTS: Record<Filter, string> = {
+  all: "Every pair of your funds",
+  high: "Pairs of your funds that overlap by 50% or more",
+  "same-market": "Pairs of your funds that share a dominant market",
 };
+
+/** Where each filter opens: the same-market list starts with the most distinct pair. */
+const FILTER_SORT: Record<Filter, SortState<PairSortKey>> = {
+  all: { key: "overlap", direction: "descending" },
+  high: { key: "overlap", direction: "descending" },
+  "same-market": { key: "overlap", direction: "ascending" },
+};
+
+const PAIR_COLUMN_NAME: Record<PairSortKey, string> = {
+  pair: "pair",
+  overlap: "overlap",
+  band: "band",
+  combined: "share of your mix",
+};
+
+/** The table's order in words, for the caption a screen reader hears. */
+function pairOrderWords(sort: SortState<PairSortKey>): string {
+  const up = sort.direction === "ascending";
+  if (sort.key === "overlap")
+    return up ? "smallest overlap first" : "largest overlap first";
+  if (sort.key === "pair") return `sorted by pair, ${up ? "A to Z" : "Z to A"}`;
+  return `sorted by ${PAIR_COLUMN_NAME[sort.key]}, ${up ? "lowest" : "highest"} first`;
+}
 
 function PairTable({
   pairs,
   slots,
   caption,
+  sort,
+  onSort,
 }: {
   pairs: OverlapPair<PairLine>[];
   slots: ReadonlyMap<string, number>;
   caption: string;
+  sort: SortState<PairSortKey>;
+  onSort: (next: SortState<PairSortKey>) => void;
 }) {
   return (
     <TableScroll label="Overlap between your funds">
@@ -309,12 +379,35 @@ function PairTable({
         <caption className="visually-hidden">{caption}</caption>
         <thead>
           <tr>
-            <th scope="col">Pair</th>
-            <th scope="col">Overlap</th>
-            <th scope="col">Band</th>
-            <th scope="col" className="num">
-              Pair&rsquo;s share of your mix
-            </th>
+            <SortHead
+              label="Pair"
+              column="pair"
+              sort={sort}
+              first={PAIR_SORT_FIRST.pair}
+              onSort={onSort}
+            />
+            <SortHead
+              label="Overlap"
+              column="overlap"
+              sort={sort}
+              first={PAIR_SORT_FIRST.overlap}
+              onSort={onSort}
+            />
+            <SortHead
+              label="Band"
+              column="band"
+              sort={sort}
+              first={PAIR_SORT_FIRST.band}
+              onSort={onSort}
+            />
+            <SortHead
+              label={<>Pair&rsquo;s share of your mix</>}
+              column="combined"
+              sort={sort}
+              first={PAIR_SORT_FIRST.combined}
+              onSort={onSort}
+              numeric
+            />
             <th scope="col">Context</th>
             <th scope="col">
               <span className="visually-hidden">Next step</span>
@@ -369,14 +462,22 @@ export function AllPairs({
   action: ReactNode;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<SortState<PairSortKey>>(FILTER_SORT.all);
   const high = view.computed.filter((pair) => (pair.overlap ?? 0) >= HIGH_OVERLAP_MIN);
 
-  const shown =
+  const chooseFilter = (next: Filter) => {
+    setFilter(next);
+    // A filter opens in its own order; a header click after that overrides it.
+    setSort(FILTER_SORT[next]);
+  };
+
+  const source =
     filter === "high"
       ? high
       : filter === "same-market"
         ? view.sameMarketAscending
         : view.pairs;
+  const shown = sortOverlapPairs(source, sort);
 
   const filters: [Filter, string][] = [
     ["all", `All (${view.pairs.length})`],
@@ -393,14 +494,20 @@ export function AllPairs({
             type="button"
             className={styles.pill}
             aria-pressed={filter === key}
-            onClick={() => setFilter(key)}
+            onClick={() => chooseFilter(key)}
           >
             {label}
           </button>
         ))}
       </div>
       {shown.length > 0 ? (
-        <PairTable pairs={shown} slots={view.slots} caption={CAPTIONS[filter]} />
+        <PairTable
+          pairs={shown}
+          slots={view.slots}
+          caption={`${SUBJECTS[filter]}, ${pairOrderWords(sort)}.`}
+          sort={sort}
+          onSort={setSort}
+        />
       ) : (
         <p className="small muted">No pair matches this filter.</p>
       )}
@@ -412,7 +519,31 @@ export function AllPairs({
 /* Most stacked companies                                                    */
 /* ------------------------------------------------------------------------- */
 
+const STACKED_DEFAULT_SORT: SortState<StackedSortKey> = {
+  key: "funds",
+  direction: "descending",
+};
+
+const STACKED_COLUMN_NAME: Record<StackedSortKey, string> = {
+  company: "company name",
+  funds: "funds holding it",
+  weight: "your weight",
+};
+
+/** The table's order in words; the opening order is the one the lens lists them in. */
+function stackedOrderWords(sort: SortState<StackedSortKey>): string {
+  if (sort.key === STACKED_DEFAULT_SORT.key && sort.direction === "descending") {
+    return "then by portfolio weight";
+  }
+  const up = sort.direction === "ascending";
+  if (sort.key === "company")
+    return `sorted by company name, ${up ? "A to Z" : "Z to A"}`;
+  return `sorted by ${STACKED_COLUMN_NAME[sort.key]}, ${up ? "lowest" : "highest"} first`;
+}
+
 export function StackedCompanies({ view }: { view: OverlapSectionsView }) {
+  const [sort, setSort] = useState<SortState<StackedSortKey>>(STACKED_DEFAULT_SORT);
+  const stacked = sortStacked(view.stacked, sort);
   return (
     <LensSection title="Most stacked companies">
       <p className="small muted">
@@ -424,22 +555,38 @@ export function StackedCompanies({ view }: { view: OverlapSectionsView }) {
         <TableScroll label="Companies held by more than one of your funds">
           <table className="table">
             <caption className="visually-hidden">
-              Companies held by the most of your funds, then by portfolio weight.
+              Companies held by the most of your funds, {stackedOrderWords(sort)}.
             </caption>
             <thead>
               <tr>
-                <th scope="col">Company</th>
-                <th scope="col" className="num">
-                  Funds
-                </th>
+                <SortHead
+                  label="Company"
+                  column="company"
+                  sort={sort}
+                  first={STACKED_SORT_FIRST.company}
+                  onSort={setSort}
+                />
+                <SortHead
+                  label="Funds"
+                  column="funds"
+                  sort={sort}
+                  first={STACKED_SORT_FIRST.funds}
+                  onSort={setSort}
+                  numeric
+                />
                 <th scope="col">Held by</th>
-                <th scope="col" className="num">
-                  Your weight
-                </th>
+                <SortHead
+                  label="Your weight"
+                  column="weight"
+                  sort={sort}
+                  first={STACKED_SORT_FIRST.weight}
+                  onSort={setSort}
+                  numeric
+                />
               </tr>
             </thead>
             <tbody>
-              {view.stacked.map(({ row, funds }) => (
+              {stacked.map(({ row, funds }) => (
                 <tr key={row.company_id}>
                   <th scope="row">
                     {row.name}

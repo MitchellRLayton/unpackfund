@@ -376,6 +376,121 @@ describe("the Overlap lens (operator's variant A plus the stacked table)", () =>
     ]);
   });
 
+  it("sorts the pair table from its headers, both ways, and says which way", () => {
+    render(<OverlapLens model={MODEL} />);
+    const header = (name: RegExp) => screen.getByRole("columnheader", { name });
+    // Opens on Overlap, largest first.
+    expect(header(/^Overlap/).getAttribute("aria-sort")).toBe("descending");
+    expect(header(/^Pair\b(?!’)/).getAttribute("aria-sort")).toBe("none");
+
+    // Pair: A to Z first, then Z to A.
+    fireEvent.click(within(header(/^Pair\b(?!’)/)).getByRole("button"));
+    expect(header(/^Pair\b(?!’)/).getAttribute("aria-sort")).toBe("ascending");
+    expect(pairRows()).toEqual([
+      "AAA↔BBB",
+      "AAA↔CCC",
+      "AAA↔DDD",
+      "BBB↔CCC",
+      "BBB↔DDD",
+      "CCC↔DDD",
+    ]);
+    fireEvent.click(within(header(/^Pair\b(?!’)/)).getByRole("button"));
+    expect(pairRows()).toEqual([
+      "CCC↔DDD",
+      "BBB↔DDD",
+      "BBB↔CCC",
+      "AAA↔DDD",
+      "AAA↔CCC",
+      "AAA↔BBB",
+    ]);
+
+    // Overlap: largest first again, then smallest first; ties read by name.
+    fireEvent.click(within(header(/^Overlap/)).getByRole("button"));
+    expect(header(/^Overlap/).getAttribute("aria-sort")).toBe("descending");
+    expect(pairRows()).toEqual(PAIR_ORDER);
+    fireEvent.click(within(header(/^Overlap/)).getByRole("button"));
+    expect(pairRows()).toEqual([
+      "AAA↔DDD",
+      "BBB↔DDD",
+      "CCC↔DDD",
+      "AAA↔CCC",
+      "BBB↔CCC",
+      "AAA↔BBB",
+    ]);
+
+    // Band: Very high first, then lowest first.
+    fireEvent.click(within(header(/^Band/)).getByRole("button"));
+    expect(header(/^Band/).getAttribute("aria-sort")).toBe("descending");
+    expect(pairRows()).toEqual(PAIR_ORDER);
+    fireEvent.click(within(header(/^Band/)).getByRole("button"));
+    expect(pairRows()).toEqual([
+      "AAA↔DDD",
+      "BBB↔DDD",
+      "CCC↔DDD",
+      "AAA↔CCC",
+      "BBB↔CCC",
+      "AAA↔BBB",
+    ]);
+
+    // Share of your mix: every pair here is 25% + 25% = 50%, so names break the tie.
+    fireEvent.click(within(header(/share of your mix/)).getByRole("button"));
+    expect(header(/share of your mix/).getAttribute("aria-sort")).toBe("descending");
+    expect(pairRows()).toEqual([
+      "AAA↔BBB",
+      "AAA↔CCC",
+      "AAA↔DDD",
+      "BBB↔CCC",
+      "BBB↔DDD",
+      "CCC↔DDD",
+    ]);
+  });
+
+  it("names the order in the table's caption, and a filter opens in its own order", () => {
+    render(<OverlapLens model={MODEL} />);
+    fireEvent.click(
+      within(screen.getByRole("columnheader", { name: /^Band/ })).getByRole("button"),
+    );
+    expect(
+      screen.getByRole("table", { name: /every pair of your funds, sorted by band/i }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Same-market, lowest first \(3\)$/ }),
+    );
+    expect(pairRows()).toEqual(["AAA↔CCC", "BBB↔CCC", "AAA↔BBB"]);
+    expect(
+      screen.getByRole("columnheader", { name: /^Overlap/ }).getAttribute("aria-sort"),
+    ).toBe("ascending");
+  });
+
+  it("sorts the stacked companies from their headers", () => {
+    render(<OverlapLens model={MODEL} />);
+    const table = screen.getByRole("table", {
+      name: /companies held by the most of your funds/i,
+    });
+    const names = () =>
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((tableRow) => within(tableRow).getByRole("rowheader").textContent);
+    const press = (name: RegExp) =>
+      fireEvent.click(
+        within(within(table).getByRole("columnheader", { name })).getByRole("button"),
+      );
+
+    expect(names()).toEqual(["Company c1 C1", "Company c2 C2", "Company c4 C4"]);
+    press(/^Company/);
+    expect(table.querySelector("caption")?.textContent).toMatch(
+      /sorted by company name, A to Z/,
+    );
+    press(/^Company/);
+    expect(names()).toEqual(["Company c4 C4", "Company c2 C2", "Company c1 C1"]);
+    // Your weight, largest first; c2 and c4 tie at 12.50% and keep id order.
+    press(/^Your weight/);
+    expect(names()).toEqual(["Company c1 C1", "Company c2 C2", "Company c4 C4"]);
+    press(/^Your weight/);
+    expect(names()).toEqual(["Company c2 C2", "Company c4 C4", "Company c1 C1"]);
+  });
+
   it("asks for a second fund when the portfolio holds only one", () => {
     const single = {
       ...MODEL,
