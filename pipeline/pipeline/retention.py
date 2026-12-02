@@ -51,6 +51,13 @@ decision would touch the live, staged or rollback release, when a release prefix
 has no `release.json`, or when one run would delete more than 60% of the bucket
 unless `--force` — that last guard is for a listing bug, not for the policy.
 
+They also refuse while a release that no pointer names was written to in the last two
+hours: it may still be uploading, because an upload moves a pointer last. On
+2026-11-30 a prune that ran during an upload removed 5,751 objects, `release.json`
+among them, and the upload then finished into a prefix every later prune refused.
+The whole run waits, so what is deleted is never different, only later. `--force`
+does not skip this.
+
 A backlog that genuinely exceeds that guard is *drained*, not refused. When the full
 plan would remove more than 60% of the bucket, `apply` deletes the oldest releases
 whose removal fits inside the guard this run and reports the rest as `defer`, so the
@@ -77,7 +84,7 @@ import re
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
@@ -181,11 +188,43 @@ def utc_today() -> date:
     return datetime.now(UTC).date()
 
 
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 def format_bytes(count: int) -> str:
     for unit, scale in (("GB", GB), ("MB", 1_000_000), ("kB", 1_000)):
         if count >= scale:
             return f"{count / scale:,.1f} {unit}"
     return f"{count} B"
+
+
+# -- an upload in progress ----------------------------------------------------
+#: How long a release that no pointer names must have gone without a write before the
+#: prune acts. An upload writes continuously; the one that was cut off took 11 minutes.
+UPLOAD_QUIET = timedelta(hours=2)
+
+
+def refuse_during_upload(listing: Iterable[ObjectEntry], named: set[str | None], now: datetime) -> None:
+    """Raise while a release outside `named` has a write younger than `UPLOAD_QUIET`.
+
+    `ARCHIVED.json` is the prune's own write, so it does not count. An entry whose
+    listing carries no time cannot be judged and does not hold the run.
+    """
+    for release_id, entries in sorted(release_groups(listing).items()):
+        if release_id in named:
+            continue
+        times = [
+            entry.modified
+            for entry in entries
+            if entry.modified and relative_key(release_id, entry.key) != ARCHIVE_OBJECT
+        ]
+        if times and now - max(times) < UPLOAD_QUIET:
+            raise RetentionError(
+                f"{RELEASES_PREFIX}{release_id}/ was written to at {max(times):%Y-%m-%dT%H:%M:%SZ} and no pointer "
+                f"names it, so it may still be uploading; nothing was deleted. Run again after "
+                f"{max(times) + UPLOAD_QUIET:%Y-%m-%dT%H:%M:%SZ}"
+            )
 
 
 # -- reading the listing ------------------------------------------------------
@@ -676,6 +715,7 @@ def build_plan(
     today: date | None = None,
     ignore_prefixes: Sequence[str] = (),
     keep_parent: bool = False,
+    now: datetime | None = None,
 ) -> Plan:
     """List the bucket, read the two pointers, decide, and refuse if anything is off.
 
@@ -684,6 +724,9 @@ def build_plan(
     `ignore_prefixes` are the operator's explicit exceptions, dropped before the
     decisions — and before every count that feeds a guard.
     """
+    # The clock is read before the listing, not after: the quiet period has to be measured
+    # from when the listing started, or a slow listing silently shortens the protection.
+    moment = now or utc_now()
     full = client.list_objects("")
     listing, ignored = split_ignored(full, ignore_prefixes)
 
@@ -709,6 +752,9 @@ def build_plan(
     else:
         document = read_pointer(client, STAGED_POINTER, required=False)
         staged_id = document["as_of"] if document else None
+
+    # Before any decision: while something may be uploading there is no safe plan.
+    refuse_during_upload(listing, {live_id, staged_id}, moment)
 
     # Resolved either way — it is what a `--keep-parent` run would keep, and the
     # refusal still checks it when it is a role. By default it is not a role, so the
@@ -1017,7 +1063,7 @@ def main(argv: list[str] | None = None, *, client: R2Client | None = None) -> in
             ignore_prefixes=args.ignore_prefix or (),
             keep_parent=args.keep_parent,
         )
-    except (RetentionError, release.ReleaseError) as error:
+    except (RetentionError, release.ReleaseError, R2Error) as error:
         print(f"REFUSED: {error}")
         return 2
 
