@@ -219,11 +219,13 @@ def _check_manifest(manifest: dict, funds: list[dict], report: Report, release_d
         report.fail("manifest.coverage_histogram", f"sums to {sum(histogram.values())}")
     # A validator that crashes on a malformed release is not a validator: read
     # defensively here, and let the per-fund checks report the missing field.
+    # `company_rows` is the selector `manifest.build_manifest` counts with (ADR-0032): a
+    # company held only through a swap is in the exposure view and not in the filed rows.
     companies = {
         row["company_id"]
         for fund in funds
-        for row in fund.get("holdings") or []
-        if row.get("company_id")
+        for row in company_rows(fund)
+        if isinstance(row, dict) and row.get("company_id")
     }
     if manifest.get("company_count") != len(companies):
         report.fail(

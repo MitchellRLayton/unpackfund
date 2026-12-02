@@ -581,6 +581,43 @@ def test_the_fallback_universe_is_what_the_catalogue_publishes():
     assert company_countries.release_companies(documents) == {"c_1"}
 
 
+def test_the_fallback_universe_follows_the_swap_exposure_rows():
+    # ADR-0032: where a document publishes an exposure view, the catalogue builds its
+    # shards from those rows, so the country universe has to read the same ones.
+    from pipeline import catalogue
+
+    documents = [
+        {
+            "ticker": "TESTX",
+            "holdings": [{"company_id": "c_direct", "name": "Direct", "weight_bp": 500}],
+            "exposure": {
+                "holdings": [
+                    {"company_id": "c_swap_only", "name": "Swap Only", "weight_bp": 1000},
+                    {"company_id": "c_zero", "name": "Zero", "weight_bp": 0},
+                ]
+            },
+        }
+    ]
+    universe = company_countries.release_companies(documents)
+    assert universe == {"c_swap_only"}
+    _, shards = catalogue.company_objects("2026-10-28.1", documents)
+    assert universe == set(shards)
+
+
+def test_a_swap_only_company_keeps_its_country_through_the_release_gate(tmp_path, capsys):
+    from .test_exposure import ALPHABET_ID, APPLE_ID, _swap_only_document
+
+    document = _swap_only_document()
+    decided = {APPLE_ID: "US", ALPHABET_ID: "US"}
+    published = company_countries.project(
+        decided, company_countries.release_companies([document])
+    )
+    assert published == decided
+    release = fixtures.write_release(tmp_path, [document], countries=published)
+    assert company_records(release)[ALPHABET_ID]["country"] == "US"
+    assert validate.validate(release) == 0, capsys.readouterr().out
+
+
 def test_a_failed_fetch_leaves_the_company_undecided_rather_than_failing_the_build():
     def fetch(cik):
         if cik == "0000000001":
