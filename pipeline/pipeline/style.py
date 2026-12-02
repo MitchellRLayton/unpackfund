@@ -425,11 +425,15 @@ _THEME_RULES: tuple[_Rule, ...] = (
     # Options-overlay product families, before sectors: *Technology Covered Call*
     # belongs with the other covered-call funds, and *S&P 500 Buffer* with the
     # other buffers — the overlay, not the index under it, is what makes the fund.
+    # WeeklyPay is its own family (decision D-0027): the name states no call overlay,
+    # and filed as covered-call, funds whose exposure view reads 100.0% covered would
+    # head every index covered-call fund's similar list.
+    _Rule("weekly-pay", "weekly pay", _pattern(r"\bWEEKLYPAY\b")),
     _Rule(
         "covered-call",
         "covered call",
         _pattern(
-            r"\bCOVERED CALL|\bBUY ?WRITE\b|\bWEEKLYPAY\b|\bWEEKLY INCOME\b|\bDAILY INCOME\b"
+            r"\bCOVERED CALL|\bBUY ?WRITE\b|\bWEEKLY INCOME\b|\bDAILY INCOME\b"
             r"|\bOPTION(?:S)? INCOME\b|\bYIELD PREMIUM\b|\bPREMIUM INCOME\b|\bCOLLARED?\b"
         ),
     ),

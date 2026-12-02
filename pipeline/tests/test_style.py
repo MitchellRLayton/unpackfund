@@ -392,3 +392,51 @@ def test_style_is_frozen_and_repeatable():
     assert (first.key, first.label) == ("us-small-blend", "U.S. small cap blend")
     with pytest.raises(FrozenInstanceError):
         first.key = "something-else"  # type: ignore[misc]
+
+
+# --- weekly pay is its own peer group (decision D-0027) ----------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Roundhill AAPL WeeklyPay ETF",
+        "Roundhill NVDA Weeklypay ETF",
+        "Roundhill Gold Miners WeeklyPay ETF",
+        "Roundhill Top WeeklyPay ETF",
+    ],
+)
+def test_weekly_pay_funds_are_not_peers_of_the_covered_call_funds(name):
+    style = bucket(name)
+    assert (style.key, style.label, style.group) == ("us-weekly-pay", "U.S. weekly pay", EQUITY)
+    assert "WEEKLYPAY" in style.matched
+
+
+@pytest.mark.parametrize(
+    ("name", "key"),
+    [
+        ("Global X S&P 500 Covered Call & Growth ETF", "us-covered-call"),
+        ("SoFi Weekly Income ETF", "us-covered-call"),
+        # Outside the equity group the asset class still decides.
+        ("Roundhill Gold WeeklyPay ETF", "gold"),
+        ("Roundhill Treasury Bond WeeklyPay ETF", "us-treasury-bond"),
+    ],
+)
+def test_the_weekly_pay_group_takes_nothing_else(name, key):
+    assert bucket(name).key == key
+
+
+def test_a_fully_covered_weekly_pay_fund_does_not_lead_an_index_covered_call_list():
+    """Similar funds are ordered by coverage, and a per-dollar-invested view reads 100.0."""
+    from pipeline.fund_pages import _style_index
+
+    index = _style_index(
+        {
+            "XYLG": ["Global X S&P 500 Covered Call & Growth ETF", "Global X", True, 99.4, None],
+            "SPIN": ["State Street(R) US Equity Premium Income ETF", "State Street", True, 99.7, None],
+            "AAPW": ["Roundhill AAPL WeeklyPay ETF", "Roundhill", True, 100.0, None],
+            "NVDW": ["Roundhill NVDA Weeklypay ETF", "Roundhill", True, 100.0, None],
+        }
+    )
+    assert [ticker for ticker, _ in index["us-covered-call"]] == ["SPIN", "XYLG"]
+    assert [ticker for ticker, _ in index["us-weekly-pay"]] == ["AAPW", "NVDW"]
