@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import {
   act,
   cleanup,
@@ -1424,5 +1427,68 @@ describe("Workspace — a clean paste that totals 100% submits itself", () => {
     fireEvent.click(retryButtons[1]!);
     expect(retryRelease).toHaveBeenCalledTimes(1);
     expect(retryFunds).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Workspace — lens strip fits without horizontal scroll", () => {
+  it("defines a non-scrolling grid layout for .strip and non-scrolling .dockTabs", () => {
+    const css = readFileSync(join(__dirname, "Workspace.module.css"), "utf8");
+    const ruleBody = (selector: string): string => {
+      const pattern = new RegExp(
+        `${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`,
+      );
+      const match = css.match(pattern);
+      expect(match, `missing CSS rule for ${selector}`).not.toBeNull();
+      return match![1] ?? "";
+    };
+
+    const stripWrap = ruleBody(".stripWrap");
+    expect(stripWrap).toContain("container: lens-strip / inline-size");
+    expect(css).not.toContain("data-fade");
+
+    const strip = ruleBody(".strip");
+    expect(strip).toContain("display: grid");
+    expect(strip).not.toMatch(/overflow-x:\s*(auto|scroll)/);
+
+    const stripTab = ruleBody(".stripTab");
+    expect(stripTab).not.toContain("white-space: nowrap");
+    expect(stripTab).not.toContain("min-width: 8.125rem");
+    expect(stripTab).toContain("min-width: 0");
+
+    const stripValue = ruleBody(".stripValue");
+    expect(stripValue).toContain("width: 100%");
+
+    const dockTabs = ruleBody(".dockTabs");
+    expect(dockTabs).not.toMatch(/overflow-x:\s*(auto|scroll)/);
+  });
+
+  it("renders all five lens tabs in both densities with no data-fade attributes", () => {
+    const slot = document.createElement("div");
+    slot.id = "topbar-slot";
+    document.body.appendChild(slot);
+    try {
+      renderWorkspace({ entries: ENTRIES, ledger: LEDGER });
+      const strip = document.getElementById("lens-strip") as HTMLElement;
+      const stripWrap = strip.parentElement as HTMLElement;
+      expect(stripWrap.hasAttribute("data-fade")).toBe(false);
+
+      const stripLabels = within(strip)
+        .getAllByRole("tab")
+        .map((tab) => tab.querySelector("span")?.textContent?.trim() ?? "");
+      expect(stripLabels).toHaveLength(5);
+      expect(stripLabels[0]).toMatch(/^Companies\b/);
+      expect(stripLabels.slice(1)).toEqual([
+        "Markets",
+        "Funds",
+        "Overlap",
+        "Data Quality",
+      ]);
+
+      const dock = document.getElementById("lens-dock") as HTMLElement;
+      const dockTablist = dock.querySelector('[role="tablist"]') as HTMLElement;
+      expect(dockTablist.hasAttribute("data-fade")).toBe(false);
+    } finally {
+      slot.remove();
+    }
   });
 });
