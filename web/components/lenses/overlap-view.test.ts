@@ -13,8 +13,11 @@ import {
   HIGH_OVERLAP_MIN,
   OVERLAP_BANDS,
   sameMarketAscending,
+  sortOverlapPairs,
+  sortStacked,
   STACKED_LIMIT,
   stackedCompanies,
+  type OverlapPair,
 } from "./overlap-view";
 
 /** Every expected value below is arithmetic a person can check, not a captured run. */
@@ -284,5 +287,119 @@ describe("decoratePairs and sameMarketAscending", () => {
     expect(
       sameMarketAscending(pairs).map((pair) => `${pair.row.a}-${pair.row.b}`),
     ).toEqual(["A-C", "A-B"]);
+  });
+});
+
+describe("sortOverlapPairs", () => {
+  // Overlaps are chosen so each column puts the pairs in a different order:
+  //   by pair:     A-B, A-D, B-C, C-D, E-F (withheld)
+  //   by overlap:  C-D 0.9, B-C 0.6, A-D 0.5, A-B 0.1
+  //   by band:     C-D (Very high), then A-D and B-C (High, by name), then A-B (Low)
+  //   by share:    B-C 0.9, A-B 0.7, A-D 0.4, C-D 0.2
+  const specs: [string, string, number | null, number][] = [
+    ["C", "D", 0.9, 0.2],
+    ["A", "B", 0.1, 0.7],
+    ["B", "C", 0.6, 0.9],
+    ["A", "D", 0.5, 0.4],
+    ["E", "F", null, 0.3],
+  ];
+  const pairs: OverlapPair<{
+    a: string;
+    b: string;
+    numbers: { overlap: number } | null;
+  }>[] = specs.map(([a, b, overlap, combined]) => {
+    const row = { a, b, numbers: overlap === null ? null : { overlap } };
+    const [pair] = decoratePairs({
+      rows: [row],
+      fundWeights: { [a]: combined, [b]: 0 },
+      markets: new Map(),
+      entries: [],
+      fundByTicker: new Map<string, FundDocument>(),
+    });
+    return pair as (typeof pairs)[number];
+  });
+  const order = (
+    key: "pair" | "overlap" | "band" | "combined",
+    direction: "ascending" | "descending",
+  ) =>
+    sortOverlapPairs(pairs, { key, direction }).map(
+      (pair) => `${pair.row.a}-${pair.row.b}`,
+    );
+
+  it("sorts by pair name, A to Z and back, with the withheld pair in its place", () => {
+    expect(order("pair", "ascending")).toEqual(["A-B", "A-D", "B-C", "C-D", "E-F"]);
+    expect(order("pair", "descending")).toEqual(["E-F", "C-D", "B-C", "A-D", "A-B"]);
+  });
+
+  it("sorts by overlap and keeps the withheld pair last in both directions", () => {
+    expect(order("overlap", "descending")).toEqual(["C-D", "B-C", "A-D", "A-B", "E-F"]);
+    expect(order("overlap", "ascending")).toEqual(["A-B", "A-D", "B-C", "C-D", "E-F"]);
+  });
+
+  it("sorts by band as a group, reading by name inside a band", () => {
+    // 0.5 and 0.6 are both High, so A-D comes before B-C even though B-C overlaps more.
+    expect(order("band", "descending")).toEqual(["C-D", "A-D", "B-C", "A-B", "E-F"]);
+    expect(order("band", "ascending")).toEqual(["A-B", "A-D", "B-C", "C-D", "E-F"]);
+  });
+
+  it("sorts by the pair's share of your mix, with the withheld pair in its own place", () => {
+    // E-F is withheld, so it sits last whatever its share.
+    expect(order("combined", "descending")).toEqual(["B-C", "A-B", "A-D", "C-D", "E-F"]);
+    expect(order("combined", "ascending")).toEqual(["C-D", "A-D", "A-B", "B-C", "E-F"]);
+  });
+
+  it("does not change the list it was given", () => {
+    const before = pairs.map((pair) => pair.row.a);
+    order("overlap", "ascending");
+    expect(pairs.map((pair) => pair.row.a)).toEqual(before);
+  });
+});
+
+describe("sortStacked", () => {
+  const entry = (id: string, name: string, held: number, weight: number) => ({
+    row: {
+      ...row(
+        id,
+        weight,
+        Array.from({ length: held }, (_, index) =>
+          fundSource(`F${index}`, weight / held),
+        ),
+      ),
+      name,
+    },
+    funds: [] as string[],
+  });
+  const stacked = [
+    entry("b", "Beta Corp", 2, 0.1),
+    entry("a", "Alpha Corp", 2, 0.1),
+    entry("z", "Zeta Corp", 3, 0.05),
+    entry("m", "Mu Corp", 2, 0.3),
+  ];
+  const ids = (
+    key: "company" | "funds" | "weight",
+    direction: "ascending" | "descending",
+  ) => sortStacked(stacked, { key, direction }).map((entry) => entry.row.company_id);
+
+  it("reproduces the lens's own order when sorted by funds, largest first", () => {
+    expect(ids("funds", "descending")).toEqual(["z", "m", "a", "b"]);
+    expect(ids("funds", "descending")).toEqual(
+      stackedCompanies(stacked.map((entry) => entry.row)).map(
+        (entry) => entry.row.company_id,
+      ),
+    );
+  });
+
+  it("reverses by funds, keeping ties in the lens's order", () => {
+    expect(ids("funds", "ascending")).toEqual(["m", "a", "b", "z"]);
+  });
+
+  it("sorts by weight both ways, ties by funds then id", () => {
+    expect(ids("weight", "descending")).toEqual(["m", "a", "b", "z"]);
+    expect(ids("weight", "ascending")).toEqual(["z", "a", "b", "m"]);
+  });
+
+  it("sorts by company name, A to Z and back", () => {
+    expect(ids("company", "ascending")).toEqual(["a", "b", "m", "z"]);
+    expect(ids("company", "descending")).toEqual(["z", "m", "b", "a"]);
   });
 });

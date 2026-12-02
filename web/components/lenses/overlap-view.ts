@@ -13,6 +13,8 @@ import { classOf, feeFigure, type FeeFigure } from "@/lib/fees";
 import { encodeComparison } from "@/lib/fragment";
 import type { FundDocument, LedgerRow, PortfolioEntry } from "@/lib/types";
 
+import type { SortState } from "./lens-math";
+
 /* ------------------------------------------------------------------------- */
 /* Bands                                                                     */
 /* ------------------------------------------------------------------------- */
@@ -225,8 +227,72 @@ export function sameMarketAscending<Row extends PairRowLike>(
 }
 
 /* ------------------------------------------------------------------------- */
+/* Sorting the pair table                                                    */
+/* ------------------------------------------------------------------------- */
+
+/** The four sortable columns of the pair table. */
+export type PairSortKey = "pair" | "overlap" | "band" | "combined";
+
+/** A column's first click: names run A to Z, every number runs largest first. */
+export const PAIR_SORT_FIRST: Record<PairSortKey, SortState<PairSortKey>["direction"]> = {
+  pair: "ascending",
+  overlap: "descending",
+  band: "descending",
+  combined: "descending",
+};
+
+/** A band's rank: Very high is 4 and Low is 1, so ascending reads Low to Very high. */
+export function bandRank(band: OverlapBand): number {
+  return OVERLAP_BANDS.length - OVERLAP_BANDS.indexOf(band);
+}
+
+/**
+ * Order the pairs by one column. A withheld pair has no overlap and no band, so it
+ * sits after every computed pair in both directions (reversing must not put the gaps
+ * first), and ties fall back to the fund names so rows never swap between renders.
+ */
+export function sortOverlapPairs<Row extends { a: string; b: string }>(
+  pairs: readonly OverlapPair<Row>[],
+  sort: SortState<PairSortKey>,
+): OverlapPair<Row>[] {
+  const factor = sort.direction === "ascending" ? 1 : -1;
+  const byNames = (left: OverlapPair<Row>, right: OverlapPair<Row>) =>
+    left.row.a.localeCompare(right.row.a) || left.row.b.localeCompare(right.row.b);
+
+  return [...pairs].sort((left, right) => {
+    if (sort.key === "pair") return factor * byNames(left, right);
+    if (left.overlap === null || right.overlap === null) {
+      if (left.overlap !== right.overlap) return left.overlap === null ? 1 : -1;
+      return byNames(left, right);
+    }
+    if (sort.key === "combined") {
+      return factor * (left.combined - right.combined) || byNames(left, right);
+    }
+    if (sort.key === "band") {
+      // A band is a group, not a number: inside one band the pairs read by name, and
+      // the Overlap header orders them by size.
+      const bands =
+        left.band !== null && right.band !== null
+          ? bandRank(left.band) - bandRank(right.band)
+          : 0;
+      return factor * bands || byNames(left, right);
+    }
+    return factor * (left.overlap - right.overlap) || byNames(left, right);
+  });
+}
+
+/* ------------------------------------------------------------------------- */
 /* Most stacked companies                                                    */
 /* ------------------------------------------------------------------------- */
+
+/** The three sortable columns of the stacked-companies table. */
+export type StackedSortKey = "company" | "funds" | "weight";
+
+/** A column's first click: names run A to Z, counts and weights run largest first. */
+export const STACKED_SORT_FIRST: Record<
+  StackedSortKey,
+  SortState<StackedSortKey>["direction"]
+> = { company: "ascending", funds: "descending", weight: "descending" };
 
 /** How many stacked companies the lens lists. */
 export const STACKED_LIMIT = 8;
@@ -261,4 +327,30 @@ export function stackedCompanies(
         .filter((source) => source.kind === "fund" && source.weight > 0)
         .map((source) => source.ref),
     }));
+}
+
+/**
+ * Order the listed companies by one column. Ties keep the lens's own order (funds
+ * held, then your weight, then company id), in that fixed direction, so the default
+ * sort reproduces `stackedCompanies` exactly and two equal rows never swap.
+ */
+export function sortStacked(
+  items: readonly StackedCompany[],
+  sort: SortState<StackedSortKey>,
+): StackedCompany[] {
+  const factor = sort.direction === "ascending" ? 1 : -1;
+  const own = (left: StackedCompany, right: StackedCompany) =>
+    right.row.holder_count - left.row.holder_count ||
+    right.row.weight - left.row.weight ||
+    left.row.company_id.localeCompare(right.row.company_id);
+
+  return [...items].sort((left, right) => {
+    const primary =
+      sort.key === "company"
+        ? left.row.name.localeCompare(right.row.name)
+        : sort.key === "funds"
+          ? left.row.holder_count - right.row.holder_count
+          : left.row.weight - right.row.weight;
+    return factor * primary || own(left, right);
+  });
 }
