@@ -956,3 +956,45 @@ def test_delete_release_removes_release_json_last():
     retention.apply_plan(plan, fake, yes=True)
     assert fake.batches[-1] == ["releases/2026-10-01/release.json"]
     assert all("releases/2026-10-01/release.json" not in batch for batch in fake.batches[:-1])
+
+
+# -- a release that is still arriving -----------------------------------------
+
+
+def _mid_upload_bucket() -> FakeBucket:
+    """The bucket at 2026-11-30T20:19Z: both pointers name 11-29.1 and 11-30.1 is half there.
+
+    `release.json` goes up first and the staged pointer moves last, so an arriving
+    release already passes the `release.json` guard.
+    """
+    fake = bucket(["2026-11-29.1", "2026-11-30.1"], live="2026-11-29.1", staged="2026-11-29.1")
+    del fake.objects["releases/2026-11-30.1/funds/T1.json"]
+    del fake.objects["releases/2026-11-30.1/tickers.json"]
+    return fake
+
+
+def test_a_release_newer_than_both_pointers_is_kept_while_it_may_still_be_uploading():
+    plan = retention.build_plan(_mid_upload_bucket(), today=date(2026, 11, 30))
+    arriving = next(decision for decision in plan.decisions if decision.release == "2026-11-30.1")
+
+    assert arriving.action == retention.KEEP
+    assert "may still be uploading" in arriving.reason
+
+
+def test_apply_deletes_nothing_from_an_upload_in_progress(monkeypatch):
+    monkeypatch.setattr(retention, "utc_today", lambda: date(2026, 11, 30))
+    fake = _mid_upload_bucket()
+    before = dict(fake.objects)
+
+    assert retention.main(["apply", "--yes"], client=fake) == 0
+    assert fake.objects == before
+
+
+def test_an_abandoned_upload_is_deleted_once_a_newer_release_is_staged():
+    """The protection is temporary, or every failed upload would be hoarded."""
+    fake = bucket(["2026-11-29.1", "2026-11-30.1", "2026-11-30.2"], live="2026-11-29.1", staged="2026-11-30.2")
+    by_action = actions(retention.build_plan(fake, today=date(2026, 11, 30)).decisions)
+
+    assert by_action["2026-11-29.1"] == retention.KEEP
+    assert by_action["2026-11-30.1"] == retention.DELETE
+    assert by_action["2026-11-30.2"] == retention.KEEP

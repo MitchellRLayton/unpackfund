@@ -25,7 +25,8 @@ Three rules, applied to every listing:
   (`staging/latest/release.json`). The rollback parent is *not* kept by default: the
   operator retired that capability on 2026-11-10 ("I am okay not being able to roll
   back") because it doubled the steady state for a window nobody used. `--keep-parent`
-  restores it for a run that wants the target.
+  restores it for a run that wants the target. A release that sorts after both
+  pointers is kept too: it may still be uploading.
 * **Keep as a stub** the newest release of each of the four most recent completed
   quarters. A stub keeps the *proof* and drops the *bytes*: `manifest.json`,
   `release.json`, `catalogue.json`, `tickers.json`, `aliases.json` and `index/`
@@ -101,6 +102,8 @@ STAGED_POINTER = f"{release.DEFAULT_POINTER_PREFIX}/{release.DEFAULT_POINTER_NAM
 #: is re-derivable, these are what make the release auditable.
 ARCHIVE_OBJECT = "ARCHIVED.json"
 STUB_FILES = frozenset({"manifest.json", "release.json", "catalogue.json", "tickers.json", "aliases.json"})
+#: Why a release that sorts after both pointers is kept (see `plan_releases`).
+ARRIVING_LABEL = "newer than the live and staged pointers; may still be uploading"
 STUB_PREFIXES = ("index/",)
 
 DEFAULT_QUARTERS = 4
@@ -381,6 +384,19 @@ def plan_releases(
     ):
         if release_id:
             roles.setdefault(release_id, []).append(label)
+
+    # An upload sends `release.json` first and moves the staged pointer last, so a
+    # release that sorts after both pointers may still be arriving and already passes
+    # the `release.json` guard. On 2026-11-30 a prune removed 5,751 objects of an
+    # upload in flight, which then wrote 4,685 more into a prefix with no
+    # `release.json` that every later prune refused. Once a newer release is staged
+    # this one is ordinary again. With no staged pointer there is nothing to measure
+    # against, and nothing is held back.
+    if staged:
+        newest_named = max(release_order(live), release_order(staged))
+        for release_id in ordered:
+            if release_order(release_id) > newest_named:
+                roles.setdefault(release_id, []).append(ARRIVING_LABEL)
 
     # One stub per completed quarter: the newest release that is not already kept in
     # full. If the newest *is* the live release, that release is better than a stub
