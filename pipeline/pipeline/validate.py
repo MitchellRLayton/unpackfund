@@ -34,7 +34,13 @@ from . import benchmarks as benchmarks_mod
 from . import catalogue as catalogue_mod
 from . import classification_generated
 from . import company_countries as company_countries_mod
-from .artifact import LARGE_FUND_BYTES, MAX_FUND_BYTES, SCHEMA_VERSION, company_rows
+from .artifact import (
+    LARGE_FUND_BYTES,
+    MAX_FUND_BYTES,
+    SCHEMA_VERSION,
+    company_rows,
+    shown_coverage_pct,
+)
 from .classify import CATEGORY_ORDER
 from .fund_lookthrough import MAX_DEPTH, RUNG_LEI, RUNG_SYMBOL, SLEEVE_MIXED
 from .fund_lookthrough import MIN_UNRESOLVED_WARNING_BP
@@ -2336,6 +2342,15 @@ def _check_catalogue(
                 report.fail(
                     "catalogue.etf",
                     f"{ticker}: catalogue says {entry[2]}, the fund says {expected}",
+                )
+                break
+            # The directory states the coverage the fund's page states. For a fund with an
+            # `exposure` view (ADR-0032) that is the view's figure, not the filed one.
+            shown = shown_coverage_pct(by_ticker.get(ticker, {}))
+            if entry[3] != shown:
+                report.fail(
+                    "catalogue.coverage_pct",
+                    f"{ticker}: catalogue says {entry[3]!r}, the fund shows {shown!r}",
                 )
                 break
             if len(entry) == 5:
