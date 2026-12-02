@@ -26,9 +26,12 @@ Three rules, applied to every listing:
   operator retired that capability on 2026-11-10 ("I am okay not being able to roll
   back") because it doubled the steady state for a window nobody used. `--keep-parent`
   restores it for a run that wants the target. A release that sorts after both
-  pointers is kept too: it may still be uploading.
+  pointers and is dated within the last day is kept too: it may still be uploading.
 * **Keep as a stub** the newest release of each of the four most recent completed
-  quarters. A stub keeps the *proof* and drops the *bytes*: `manifest.json`,
+  quarters that finished uploading (it holds every file its manifest, descriptor and
+  shard index name). Where a quarter holds no such release and no pointer names one of
+  its releases, its newest.
+  A stub keeps the *proof* and drops the *bytes*: `manifest.json`,
   `release.json`, `catalogue.json`, `tickers.json`, `aliases.json` and `index/`
   stay; `funds/` and `companies/` go. A `ARCHIVED.json` is written into the prefix
   recording what was removed and why it is recoverable.
@@ -80,9 +83,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Iterable, Mapping, Sequence
+from typing import Collection, Iterable, Mapping, Sequence
 
-from . import release
+from . import catalogue, release
 from .artifact import canonical_bytes, utc_now_iso
 #: The storage allowance has one definition, in `cost_ceilings`, so the prune and the
 #: upload gate cannot disagree about where the free tier ends.
@@ -104,6 +107,10 @@ ARCHIVE_OBJECT = "ARCHIVED.json"
 STUB_FILES = frozenset({"manifest.json", "release.json", "catalogue.json", "tickers.json", "aliases.json"})
 #: Why a release that sorts after both pointers is kept (see `plan_releases`).
 ARRIVING_LABEL = "newer than the live and staged pointers; may still be uploading"
+#: How many days after its own date such a release is still kept. An id is dated the day it
+#: is minted and an upload takes minutes, so one day covers an upload that crosses midnight.
+#: Without a limit, every upload that died would stay until a newer release was staged.
+ARRIVING_DAYS = 1
 STUB_PREFIXES = ("index/",)
 
 DEFAULT_QUARTERS = 4
@@ -365,12 +372,14 @@ def plan_releases(
     *,
     parent: str | None = None,
     today: date | None = None,
+    incomplete: Collection[str] = (),
 ) -> list[Decision]:
     """Decide keep/stub/delete for every release in the listing.
 
     Pure by construction — no network and no clock unless `today` is left out — so
     the policy is testable as arithmetic. The order of the returned list is newest
-    release first, which is the order an operator reads a plan in.
+    release first, which is the order an operator reads a plan in. `incomplete` names
+    releases that never finished uploading, which only `build_plan` can tell.
     """
     groups = release_groups(listing)
     ordered = sorted(groups, key=release_order, reverse=True)
@@ -389,26 +398,31 @@ def plan_releases(
     # release that sorts after both pointers may still be arriving and already passes
     # the `release.json` guard. On 2026-11-30 a prune removed 5,751 objects of an
     # upload in flight, which then wrote 4,685 more into a prefix with no
-    # `release.json` that every later prune refused. Once a newer release is staged
-    # this one is ordinary again. With no staged pointer there is nothing to measure
-    # against, and nothing is held back.
+    # `release.json` that every later prune refused. Once a newer release is staged,
+    # or `ARRIVING_DAYS` have passed since its date, this one is ordinary again. With
+    # no staged pointer there is nothing to measure against, and nothing is held back.
     if staged:
         newest_named = max(release_order(live), release_order(staged))
         for release_id in ordered:
-            if release_order(release_id) > newest_named:
+            order = release_order(release_id)
+            if order > newest_named and (moment - order[0]).days <= ARRIVING_DAYS:
                 roles.setdefault(release_id, []).append(ARRIVING_LABEL)
 
     # One stub per completed quarter: the newest release that is not already kept in
     # full. If the newest *is* the live release, that release is better than a stub
-    # and the next newest becomes the quarter's snapshot.
+    # and the next newest becomes the quarter's snapshot. An upload that never finished
+    # is not stubbed while the quarter holds a whole release, including one a pointer
+    # still names today: it was never published, and its stub would displace one that
+    # was. A quarter with neither keeps its newest, so none loses its snapshot here.
+    named = {release_id for release_id in (live, staged, parent) if release_id}
     stubs: dict[str, tuple[int, int]] = {}
     for quarter in completed_quarters(moment, quarters):
-        candidates = [
-            release_id
-            for release_id in ordered
-            if release_id not in roles and quarter_of(release_order(release_id)[0]) == quarter
-        ]
-        if candidates:
+        in_quarter = [release_id for release_id in ordered if quarter_of(release_order(release_id)[0]) == quarter]
+        candidates = [release_id for release_id in in_quarter if release_id not in roles]
+        whole = [release_id for release_id in candidates if release_id not in incomplete]
+        if whole:
+            stubs[whole[0]] = quarter
+        elif candidates and not named.intersection(in_quarter):
             stubs[candidates[0]] = quarter
 
     current = quarter_of(moment)
@@ -731,7 +745,21 @@ def build_plan(
     # release right behind live is deletable (operator, 2026-11-10).
     parent = resolve_parent(release_groups(listing), live_id, declared_parent)
     kept_parent = parent if keep_parent else None
-    decisions = plan_releases(listing, live_id, staged_id, quarters, parent=kept_parent, today=today)
+    # Whether a quarter's chosen stub finished uploading takes its manifest, so the choice
+    # is repeated until every release chosen has been read.
+    incomplete: set[str] = set()
+    examined: set[str] = set()
+    while True:
+        decisions = plan_releases(
+            listing, live_id, staged_id, quarters, parent=kept_parent, today=today, incomplete=incomplete
+        )
+        unread = [d for d in decisions if d.action == STUB and d.release not in examined]
+        if not unread:
+            break
+        for decision in unread:
+            examined.add(decision.release)
+            if never_finished(client, decision):
+                incomplete.add(decision.release)
     decisions = defer_to_fit_guard(decisions, listing, force=force)
     # The refusals see the considered listing: an ignored prefix is not a release
     # missing its release.json, and it is not part of the mass-delete denominator.
@@ -782,6 +810,42 @@ def read_manifest(client: R2Client, release_id: str) -> dict:
             "as_of, so the manifest does not describe this release — nothing was deleted"
         )
     return document
+
+
+def never_finished(client: R2Client, decision: Decision) -> bool:
+    """Is a file this release says it holds missing from the listing?
+
+    What it says it holds: the fund documents `manifest.json` names, the objects
+    `release.json` describes and the company shards its shard index names. The upload
+    sends all of them before a pointer moves. A document that is there but does not
+    parse names nothing, and `apply` still refuses on such a manifest. One that cannot
+    be fetched refuses the plan: guessing would choose which release is deleted.
+    """
+    present = {relative_key(decision.release, entry.key) for entry in decision.entries}
+    if not {"manifest.json", "release.json"} <= present:
+        return True
+
+    def document(relative: str) -> dict:
+        key = f"{RELEASES_PREFIX}{decision.release}/{relative}"
+        try:
+            body = client.get(key)
+        except R2Error as error:
+            raise RetentionError(f"{key} is unreadable ({error}); nothing was deleted") from error
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    named = {item.get("path") for item in document("manifest.json").get("files") or []}
+    described = document("release.json").get("objects") or {}
+    for name, descriptor in described.items():
+        named.update(entry["path"] for _label, entry in release._described_objects(name, descriptor))
+    shards = ((described.get("companies") or {}).get("shards") or {}).get("path")
+    if shards in present:
+        files = document(shards).get("files") or {}
+        named.update(f"{catalogue.COMPANY_SHARD_PREFIX}{key}.json" for key in files)
+    return bool(named - present)
 
 
 def archive_document(
@@ -881,9 +945,16 @@ def apply_plan(
     report = ApplyReport()
     todo = [decision for decision in plan.decisions if decision.delete]
     confirmed_by_release: dict[str, int] = {}
-    if todo:
-        with ThreadPoolExecutor(max_workers=max(1, min(workers, len(todo)))) as pool:
-            futures = {pool.submit(_delete_release, client, decision): decision for decision in todo}
+    # Whole releases go first and stubs after. A run that died part-way through a stub
+    # beside a still-whole older release of its quarter would leave the next plan
+    # preferring the older one.
+    full_deletes = [decision for decision in todo if decision.action != STUB]
+    stub_deletes = [decision for decision in todo if decision.action == STUB]
+    for phase in (full_deletes, stub_deletes):
+        if not phase:
+            continue
+        with ThreadPoolExecutor(max_workers=max(1, min(workers, len(phase)))) as pool:
+            futures = {pool.submit(_delete_release, client, decision): decision for decision in phase}
             for future in as_completed(futures):
                 confirmed_by_release[futures[future].release] = future.result()
 

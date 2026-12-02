@@ -998,3 +998,160 @@ def test_an_abandoned_upload_is_deleted_once_a_newer_release_is_staged():
     assert by_action["2026-11-29.1"] == retention.KEEP
     assert by_action["2026-11-30.1"] == retention.DELETE
     assert by_action["2026-11-30.2"] == retention.KEEP
+
+
+# -- an upload that never finished ----------------------------------------------
+
+
+def _listed(release_id: str, *, missing: tuple[str, ...] = ()) -> dict[str, bytes]:
+    """A release whose manifest names its files; the `missing` ones never arrived."""
+    objects = stored(release_id)
+    prefix = f"releases/{release_id}/"
+    manifest = json.loads(objects[f"{prefix}manifest.json"])
+    manifest["files"] = [{"path": key[len(prefix) :]} for key in objects if key != f"{prefix}manifest.json"]
+    objects[f"{prefix}manifest.json"] = json.dumps(manifest).encode()
+    for name in missing:
+        del objects[prefix + name]
+    return objects
+
+
+def _dead(release_id: str) -> dict[str, bytes]:
+    return _listed(release_id, missing=("funds/T1.json", "tickers.json"))
+
+
+def _point(fake: FakeBucket, *, live: str, staged: str) -> FakeBucket:
+    fake.objects[release.LIVE_POINTER] = json.dumps({"kind": "release", "as_of": live}).encode()
+    fake.objects[retention.STAGED_POINTER] = json.dumps({"kind": "release", "as_of": staged}).encode()
+    return fake
+
+
+def _release_objects(fake: FakeBucket, release_id: str) -> set[str]:
+    prefix = f"releases/{release_id}/"
+    return {key[len(prefix) :] for key in fake.objects if key.startswith(prefix)}
+
+
+def test_a_dead_upload_never_displaces_a_published_release_at_the_quarter_end(monkeypatch):
+    """12-30.1 is published, 12-31.1 dies, and the quarter turns with a daily prune running."""
+    fake = _point(FakeBucket({**_listed("2026-12-30.1"), **_dead("2026-12-31.1")}), live="2026-12-30.1", staged="2026-12-30.1")
+
+    def prune(today: date) -> None:
+        monkeypatch.setattr(retention, "utc_today", lambda: today)
+        assert retention.main(["apply", "--yes", "--force"], client=fake) == 0
+
+    prune(date(2026, 12, 31))
+    assert _release_objects(fake, "2026-12-31.1"), "held while it may still be uploading"
+
+    fake.objects.update(_listed("2027-01-01.1"))
+    _point(fake, live="2026-12-30.1", staged="2027-01-01.1")
+    prune(date(2027, 1, 1))
+    assert _release_objects(fake, "2026-12-31.1") == set()
+
+    _point(fake, live="2027-01-01.1", staged="2027-01-01.1")
+    prune(date(2027, 1, 2))
+    kept = _release_objects(fake, "2026-12-30.1")
+    assert {"manifest.json", "release.json", "tickers.json", retention.ARCHIVE_OBJECT} <= kept
+
+
+@pytest.mark.parametrize("earlier_is_archived", [False, True])
+def test_the_quarter_stub_passes_over_a_newer_release_that_never_finished(earlier_is_archived):
+    earlier = _listed("2026-09-29.1")
+    if earlier_is_archived:
+        earlier["releases/2026-09-29.1/ARCHIVED.json"] = b'{"kind": "archive-stub"}'
+    fake = _point(
+        FakeBucket({**earlier, **_dead("2026-09-30.1"), **_listed("2026-10-29.1")}),
+        live="2026-10-29.1",
+        staged="2026-10-29.1",
+    )
+    by_action = actions(retention.build_plan(fake, force=True, today=TODAY).decisions)
+
+    assert by_action["2026-09-29.1"] == (retention.KEEP if earlier_is_archived else retention.STUB)
+    assert by_action["2026-09-30.1"] == retention.DELETE
+
+
+def test_a_quarter_with_no_finished_release_still_keeps_its_newest():
+    fake = _point(
+        FakeBucket({**_dead("2026-09-29.1"), **_dead("2026-09-30.1"), **_listed("2026-10-29.1")}),
+        live="2026-10-29.1",
+        staged="2026-10-29.1",
+    )
+    by_action = actions(retention.build_plan(fake, force=True, today=TODAY).decisions)
+
+    assert by_action["2026-09-30.1"] == retention.STUB
+    assert by_action["2026-09-29.1"] == retention.DELETE
+
+
+@pytest.mark.parametrize(
+    ("today", "expected"),
+    [(date(2026, 11, 30), retention.KEEP), (date(2026, 12, 1), retention.KEEP), (date(2026, 12, 2), retention.DELETE)],
+)
+def test_an_unstaged_upload_is_held_for_one_day_and_no_longer(today, expected):
+    """Nothing newer is ever staged here, so only age can release it."""
+    decisions = retention.build_plan(_mid_upload_bucket(), force=True, today=today).decisions
+
+    assert actions(decisions)["2026-11-30.1"] == expected
+
+
+def test_a_manifest_that_cannot_be_fetched_refuses_the_plan():
+    fake = _point(
+        FakeBucket({**_listed("2026-09-30.1"), **_listed("2026-10-29.1")}), live="2026-10-29.1", staged="2026-10-29.1"
+    )
+    served = fake.get
+
+    def get(key: str) -> bytes:
+        if key == "releases/2026-09-30.1/manifest.json":
+            raise R2Error("GET", 503, "SlowDown", key)
+        return served(key)
+
+    fake.get = get
+
+    with pytest.raises(retention.RetentionError, match="unreadable"):
+        retention.build_plan(fake, force=True, today=TODAY)
+
+
+def test_no_stub_is_started_until_every_whole_delete_has_succeeded():
+    fake = _point(
+        FakeBucket({**_listed("2026-09-29.1"), **_listed("2026-09-30.1"), **_listed("2026-10-29.1")}),
+        live="2026-10-29.1",
+        staged="2026-10-29.1",
+    )
+    plan = retention.build_plan(fake, force=True, today=TODAY)
+    served = fake.delete_objects
+
+    def delete_objects(keys) -> int:
+        batch = list(keys)
+        if any(key.startswith("releases/2026-09-29.1/") for key in batch):
+            raise R2Error("DeleteObjects", 500, "InternalError", batch[0])
+        return served(batch)
+
+    fake.delete_objects = delete_objects
+    stub_before = _release_objects(fake, "2026-09-30.1")
+
+    with pytest.raises(R2Error):
+        retention.apply_plan(plan, fake, yes=True, workers=2)
+    assert _release_objects(fake, "2026-09-30.1") == stub_before
+
+
+@pytest.mark.parametrize("missing", ["tickers.json", "companies/s/000.json", "companies/shards.json"])
+def test_a_release_missing_only_what_its_descriptor_or_shard_index_names_never_finished(missing):
+    """Every fund document arrived, so the manifest alone would call this release whole."""
+    prefix = "releases/2026-09-30.1/"
+    later = _listed("2026-09-30.1")
+    later[f"{prefix}release.json"] = json.dumps(
+        {
+            "kind": "release",
+            "as_of": "2026-09-30.1",
+            "objects": {"tickers": {"path": "tickers.json"}, "companies": {"shards": {"path": "companies/shards.json"}}},
+        }
+    ).encode()
+    later[f"{prefix}companies/shards.json"] = json.dumps({"files": {"000": {}}}).encode()
+    later[f"{prefix}companies/s/000.json"] = b"{}"
+    del later[prefix + missing]
+    fake = _point(
+        FakeBucket({**_listed("2026-09-29.1"), **later, **_listed("2026-10-29.1")}),
+        live="2026-10-29.1",
+        staged="2026-10-29.1",
+    )
+    by_action = actions(retention.build_plan(fake, force=True, today=TODAY).decisions)
+
+    assert by_action["2026-09-29.1"] == retention.STUB
+    assert by_action["2026-09-30.1"] == retention.DELETE
