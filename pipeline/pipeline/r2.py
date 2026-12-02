@@ -21,7 +21,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Mapping, Sequence
 
 from .sigv4 import EMPTY_PAYLOAD_SHA256, sign
@@ -43,6 +44,18 @@ DELETE_BATCH_LIMIT = 1000
 #: not. The two helpers below accept both shapes rather than one, so a test can
 #: state a listing in the smallest form that is still the same document.
 S3_NAMESPACE = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+
+
+def _written_at(text: str | None, prefix: str) -> datetime | None:
+    """A listing's `LastModified` as an aware time. One that cannot be read is an error:
+    the prune waits on these times, and silence would read as "nothing is being written"."""
+    if not text:
+        return None
+    try:
+        stamp = datetime.fromisoformat(text.strip())
+    except ValueError as error:
+        raise R2Error("ListObjectsV2", 0, f"unreadable LastModified {text!r}", prefix or None) from error
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
 def _findtext(node, name: str) -> str | None:
@@ -132,6 +145,9 @@ class ObjectEntry:
 
     key: str
     size: int = 0
+    #: When R2 says the object was written; None for a listing that does not say. Left
+    #: out of equality: the same key and size are the same entry.
+    modified: datetime | None = field(default=None, compare=False)
 
 
 class R2Client:
@@ -274,7 +290,11 @@ class R2Client:
             raise R2Error("ListObjectsV2", 0, f"unparseable listing: {error}", prefix or None) from error
 
         entries = [
-            ObjectEntry(key=_findtext(contents, "Key") or "", size=int(_findtext(contents, "Size") or 0))
+            ObjectEntry(
+                key=_findtext(contents, "Key") or "",
+                size=int(_findtext(contents, "Size") or 0),
+                modified=_written_at(_findtext(contents, "LastModified"), prefix),
+            )
             for contents in _findall(root, "Contents")
         ]
         truncated = (_findtext(root, "IsTruncated") or "false").strip().lower() == "true"

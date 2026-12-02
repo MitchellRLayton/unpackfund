@@ -19,6 +19,7 @@ import io
 import json
 import urllib.error
 from datetime import date
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -956,3 +957,141 @@ def test_delete_release_removes_release_json_last():
     retention.apply_plan(plan, fake, yes=True)
     assert fake.batches[-1] == ["releases/2026-10-01/release.json"]
     assert all("releases/2026-10-01/release.json" not in batch for batch in fake.batches[:-1])
+
+
+# -- an upload in progress -----------------------------------------------------
+
+#: 2026-11-30T20:19Z, when a scheduled prune met the upload of 2026-11-30.1.
+PRUNE_AT = datetime(2026, 11, 30, 20, 19, tzinfo=UTC)
+LONG_AGO = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+
+
+class DatedBucket(FakeBucket):
+    """A bucket whose listing says when each object was written, as R2's does."""
+
+    def __init__(self, objects: dict[str, bytes], written: dict[str, datetime]):
+        super().__init__(objects)
+        self.written = written
+
+    def list_objects(self, prefix: str = "") -> list[ObjectEntry]:
+        return [ObjectEntry(row.key, row.size, self.written.get(row.key, LONG_AGO)) for row in super().list_objects(prefix)]
+
+
+def _dated(release_ids, *, live: str, staged: str | None, written: dict[str, datetime]) -> DatedBucket:
+    """Every object is old except those of the releases named in `written`."""
+    objects = bucket(release_ids, live=live, staged=staged).objects
+    times = {
+        key: at
+        for key in objects
+        for release_id, at in written.items()
+        if key.startswith(f"releases/{release_id}/")
+    }
+    return DatedBucket(objects, times)
+
+
+def _arriving(*, written_at: datetime) -> DatedBucket:
+    fake = _dated(
+        ["2026-11-29.1", "2026-11-30.1"],
+        live="2026-11-29.1",
+        staged="2026-11-29.1",
+        written={"2026-11-30.1": written_at},
+    )
+    del fake.objects["releases/2026-11-30.1/funds/T1.json"]
+    del fake.objects["releases/2026-11-30.1/tickers.json"]
+    return fake
+
+
+def test_apply_waits_and_deletes_nothing_while_a_release_is_uploading(monkeypatch, capsys):
+    monkeypatch.setattr(retention, "utc_now", lambda: PRUNE_AT)
+    monkeypatch.setattr(retention, "utc_today", lambda: PRUNE_AT.date())
+    fake = _arriving(written_at=PRUNE_AT - timedelta(minutes=1))
+    before = dict(fake.objects)
+
+    assert retention.main(["apply", "--yes", "--force"], client=fake) == 2
+    assert fake.objects == before and fake.batches == []
+    assert "releases/2026-11-30.1/" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("age", [timedelta(0), timedelta(hours=1, minutes=59, seconds=59)])
+def test_a_write_younger_than_the_quiet_period_refuses_the_plan(age):
+    with pytest.raises(retention.RetentionError, match="may still be uploading"):
+        retention.build_plan(_arriving(written_at=PRUNE_AT - age), force=True, now=PRUNE_AT, today=PRUNE_AT.date())
+
+
+@pytest.mark.parametrize("age", [timedelta(hours=2), timedelta(days=3)])
+def test_once_quiet_the_plan_is_the_one_a_listing_without_times_gives(age):
+    dated = _arriving(written_at=PRUNE_AT - age)
+    plain = FakeBucket(dated.objects)
+    today = PRUNE_AT.date()
+
+    waited = retention.build_plan(dated, force=True, now=PRUNE_AT, today=today)
+    untimed = retention.build_plan(plain, force=True, now=PRUNE_AT, today=today)
+
+    assert actions(waited.decisions) == actions(untimed.decisions)
+    assert actions(waited.decisions)["2026-11-30.1"] == retention.DELETE
+
+
+@pytest.mark.parametrize(
+    ("live", "staged", "arriving"),
+    [
+        ("2026-11-29.1", None, "2026-11-30.2"),  # nothing staged yet
+        ("2026-11-30.2", "2026-11-30.2", "2026-11-30.1"),  # a lower id used again
+        ("2026-11-29.1", "2026-11-30.2", "2026-11-30.1"),  # a second upload staged first
+    ],
+)
+def test_the_wait_does_not_depend_on_where_the_uploading_id_sorts(live, staged, arriving):
+    release_ids = sorted({"2026-11-29.1", "2026-11-30.1", "2026-11-30.2"})
+    fake = _dated(release_ids, live=live, staged=staged, written={arriving: PRUNE_AT - timedelta(minutes=5)})
+
+    with pytest.raises(retention.RetentionError, match=arriving):
+        retention.build_plan(fake, force=True, now=PRUNE_AT, today=PRUNE_AT.date())
+
+
+def test_fresh_writes_under_the_live_and_staged_releases_do_not_hold_the_run():
+    just_now = PRUNE_AT - timedelta(minutes=1)
+    fake = _dated(
+        ["2026-11-28.1", "2026-11-29.1", "2026-11-30.1"],
+        live="2026-11-29.1",
+        staged="2026-11-30.1",
+        written={"2026-11-29.1": just_now, "2026-11-30.1": just_now},
+    )
+    plan = retention.build_plan(fake, force=True, now=PRUNE_AT, today=PRUNE_AT.date())
+
+    assert actions(plan.decisions)["2026-11-28.1"] == retention.DELETE
+
+
+def test_the_prunes_own_archive_record_does_not_hold_the_next_run():
+    fake = _dated(["2026-09-30.1", "2026-11-29.1"], live="2026-11-29.1", staged=None, written={})
+    fake.objects["releases/2026-09-30.1/ARCHIVED.json"] = b'{"kind": "archive-stub"}'
+    fake.written["releases/2026-09-30.1/ARCHIVED.json"] = PRUNE_AT - timedelta(minutes=1)
+
+    plan = retention.build_plan(fake, force=True, now=PRUNE_AT, today=PRUNE_AT.date())
+
+    assert actions(plan.decisions)["2026-09-30.1"] == retention.KEEP
+
+
+def test_an_ignored_prefix_does_not_hold_the_run():
+    fake = _arriving(written_at=PRUNE_AT - timedelta(minutes=1))
+    plan = retention.build_plan(
+        fake, force=True, now=PRUNE_AT, today=PRUNE_AT.date(), ignore_prefixes=("releases/2026-11-30.1/",)
+    )
+
+    assert "2026-11-30.1" not in actions(plan.decisions)
+
+
+def _page_written(stamp: str) -> bytes:
+    return (
+        '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Contents><Key>releases/a/x</Key>'
+        f"<Size>1</Size><LastModified>{stamp}</LastModified></Contents><IsTruncated>false</IsTruncated></ListBucketResult>"
+    ).encode()
+
+
+def test_list_objects_reads_when_each_object_was_written():
+    entries = client_with([_page_written("2026-11-30T20:19:42.123Z")], []).list_objects("")
+
+    assert entries[0].modified == datetime(2026, 11, 30, 20, 19, 42, 123000, tzinfo=UTC)
+
+
+def test_a_listing_time_that_cannot_be_read_is_an_error():
+    with pytest.raises(R2Error, match="LastModified"):
+        client_with([_page_written("yesterday")], []).list_objects("")
