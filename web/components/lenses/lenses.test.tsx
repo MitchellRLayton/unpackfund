@@ -359,15 +359,17 @@ describe("the four lenses render a worked portfolio", () => {
     expect(html).toContain("30.00%");
     expect(html).toContain("Minimum: BBB is partly traced.");
     // The numbers stay in the table: the band qualifies a printed figure, it does
-    // not replace one.
-    expect(html).toContain("50.00%");
-    expect(html).toContain("Companies in either");
+    // not replace one. Operator's choice of prototype variant A, 2026-12-01, replaced
+    // the Only-in / Companies-in-common columns with the band, the pair's share of the
+    // mix and the market context; the CSV still carries the old columns.
+    expect(html).toContain("Moderate");
+    expect(html).toContain("70.00%");
+    expect(html).toContain("Pair\u2019s share of your mix");
     expect(html).not.toContain("not computed");
     // The caption is still a real `<caption>` for a screen reader, hidden visually
-    // only (H9), and each column's meaning is a keyboard-reachable tip.
+    // only (H9).
     expect(html).toContain('class="visually-hidden"');
-    expect(html).toContain("Every pair of your funds, sorted by overlap.");
-    expect(html).toContain('aria-label="About Overlap"');
+    expect(html).toContain("Every pair of your funds, largest overlap first.");
     expect(html).not.toMatch(/NaN|undefined/);
   });
 

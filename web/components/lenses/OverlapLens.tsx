@@ -18,38 +18,46 @@
  * decides how loudly the row has to say so. A withheld pair still gets a row: its
  * numbers say "not computed" and the Note column names the fund.
  *
- * The definition itself is not repeated here: the headline links to
- * `/methodology/#overlap`, and each column header carries its own one-line tip, so
- * this lens states no concept twice (R4).
+ * The definition itself is stated once, in the closed "How to read overlap" note,
+ * which links to `/methodology/#overlap`, so this lens states no concept twice (R4).
+ *
+ * Layout (operator's choice, 2026-12-01, from the overlap-interpretation prototype):
+ * the headline, three summary cards, the closed reading note, the filterable pair
+ * table and, last, the companies held by the most of your funds. Bands describe how
+ * much two funds share; nothing on this lens says what to do about it.
  */
 
-import { TableScroll } from "@/components/TableScroll";
-import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
-import { InfoTip } from "@/components/feedback/InfoTip";
-import { saveCsv } from "@/lib/export";
-import { coverageBand, coverageChip, formatCount, formatShare } from "@/lib/format";
 import type { LensProps } from "@/components/workspace/types";
+import { buildEffectiveHoldingsView } from "@/lib/effective-holdings-view";
+import { saveCsv } from "@/lib/export";
+import { formatShare } from "@/lib/format";
 
-import {
-  CellNote,
-  LensAnswer,
-  LensExport,
-  LensProblem,
-  LensSection,
-  LensState,
-} from "./lens-chrome";
+import { LensAnswer, LensExport, LensProblem, LensState } from "./lens-chrome";
 import { lensCsvName, overlapCsv, type OverlapCsvRow } from "./lens-csv";
 import { lensGateState } from "./lens-gate";
 import {
-  nextSort,
   pairwiseOverlap,
   pairVerdict,
   type FundPairOverlap,
   type PairState,
   type SortState,
 } from "./lens-math";
+import {
+  AllPairs,
+  HowToRead,
+  StackedCompanies,
+  SummaryCards,
+  type OverlapSectionsView,
+} from "./OverlapSections";
+import {
+  assignFundSlots,
+  decoratePairs,
+  dominantMarkets,
+  sameMarketAscending,
+  stackedCompanies,
+} from "./overlap-view";
 
 interface PairRow {
   a: string;
@@ -66,35 +74,6 @@ interface PairRow {
 
 type OverlapSortKey =
   "overlap" | "onlyA" | "onlyB" | "sharedCompanies" | "unionCompanies";
-
-/** The numeric columns, in table order. Every one sorts largest first on its first click. */
-const NUMERIC_COLUMNS: { key: OverlapSortKey; label: string; tip: string }[] = [
-  {
-    key: "overlap",
-    label: "Overlap",
-    tip: "Share of value the two funds hold in the same companies.",
-  },
-  {
-    key: "onlyA",
-    label: "Only in A",
-    tip: "Share of Fund A in companies Fund B doesn\u2019t hold.",
-  },
-  {
-    key: "onlyB",
-    label: "Only in B",
-    tip: "Share of Fund B in companies Fund A doesn\u2019t hold.",
-  },
-  {
-    key: "sharedCompanies",
-    label: "Companies in common",
-    tip: "Companies both funds hold.",
-  },
-  {
-    key: "unionCompanies",
-    label: "Companies in either",
-    tip: "Companies held by at least one of the two.",
-  },
-];
 
 const DEFAULT_SORT: SortState<OverlapSortKey> = {
   key: "overlap",
@@ -122,11 +101,12 @@ export function sortPairs<
 }
 
 export function OverlapLens({ model }: LensProps) {
-  const [sort, setSort] = useState<SortState<OverlapSortKey>>(DEFAULT_SORT);
   const gate = lensGateState(model);
   const ledger = model.ledger;
   const docs = model.fundByTicker;
   const fundWeights = model.split.fundWeights;
+  const entries = model.portfolio.entries;
+  const countryOf = model.countryOf;
 
   const analysis = useMemo(() => {
     if (!ledger) return null;
@@ -187,12 +167,36 @@ export function OverlapLens({ model }: LensProps) {
       }
     }
 
-    // The headline names the largest overlap whatever order the reader picks.
+    // The headline names the largest overlap whatever the reader filters to, and the
+    // table lists the pairs in the same order.
     rows.splice(0, rows.length, ...sortPairs(rows, DEFAULT_SORT));
 
     const best = rows.find((row) => row.numbers !== null) ?? null;
-    return { tickers, rows, best };
-  }, [ledger, docs, fundWeights]);
+
+    const decorated = decoratePairs({
+      rows,
+      fundWeights,
+      markets: dominantMarkets(ledger.rows, countryOf),
+      entries,
+      fundByTicker: docs,
+    });
+    const view: OverlapSectionsView = {
+      slots: assignFundSlots(entries),
+      pairs: decorated,
+      computed: decorated.filter((pair) => pair.overlap !== null),
+      sameMarketAscending: sameMarketAscending(decorated),
+      stacked: stackedCompanies(ledger.rows),
+      breadth: buildEffectiveHoldingsView({
+        effective: ledger.effective,
+        rows: ledger.rows,
+        benchmark: null,
+        fundCount: tickers.length,
+        directCount: entries.filter((entry) => entry.kind !== "fund").length,
+      }),
+    };
+
+    return { tickers, rows, best, view };
+  }, [ledger, docs, fundWeights, entries, countryOf]);
 
   if (gate.kind === "blocked") {
     return <LensState title={gate.title} body={gate.body} />;
@@ -207,7 +211,7 @@ export function OverlapLens({ model }: LensProps) {
     );
   }
 
-  const { tickers, rows, best } = analysis;
+  const { tickers, rows, best, view } = analysis;
   const releaseAsOf = model.releaseAsOf ?? "unknown";
 
   if (tickers.length < 2) {
@@ -248,127 +252,19 @@ export function OverlapLens({ model }: LensProps) {
           best.numbers.overlap,
         )} of their value in the same companies.${best.note === null ? "" : ` ${best.note}`}`;
 
-  // A column of empty cells is not a column: the Note column exists only when some
-  // row has something to say in it (P-O-04).
-  // A pair that shares no company has nothing for the table to say: twelve funds are 66
-  // pairs, and a column of 0.00% rows buries the ones that matter. They are named in
-  // one line under the table instead, and the CSV still carries every pair.
-  const tableRows = rows.filter(
-    (row) => row.numbers === null || row.numbers.sharedCompanies > 0,
-  );
-  const disjoint = rows.filter(
-    (row) => row.numbers !== null && row.numbers.sharedCompanies === 0,
-  );
-  const showNote = tableRows.some((row) => row.note !== null);
-
   return (
     <div className="stack">
       <LensProblem model={model} />
-      {/* The definition is on `/methodology/#overlap` now, so the headline carries the
-          link rather than the paragraph: one concept, explained once, linked from every
-          surface that uses it (R4). The link sits at the end of the headline row, small
-          and muted, so it cannot compete with the sentence it qualifies. */}
-      <div className="row row--between">
-        <LensAnswer>{answer}</LensAnswer>
-        <Link className="small muted" href="/methodology/#overlap">
-          How overlap works
-        </Link>
-      </div>
-
-      <LensSection
-        title="All pairs"
+      <LensAnswer>{answer}</LensAnswer>
+      <SummaryCards view={view} />
+      <HowToRead />
+      {/* The CSV still carries every pair and every column the old table printed, so
+          the export is where the shared-company counts and the one-sided shares live. */}
+      <AllPairs
+        view={view}
         action={<LensExport label="pairwise overlap" onExport={exportOverlap} />}
-      >
-        <TableScroll label="Overlap between your funds">
-          <table className="table">
-            {/* The definition of every column is on `/methodology/#overlap` and in each
-                header's tip, so the caption says what the table is for and nothing more
-                (R2). It stays a real `<caption>` for a screen reader (H9). */}
-            <caption className="visually-hidden">
-              Every pair of your funds, sorted by{" "}
-              {NUMERIC_COLUMNS.find(
-                (column) => column.key === sort.key,
-              )?.label.toLowerCase()}
-              .
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">Fund A</th>
-                <th scope="col">Fund B</th>
-                {NUMERIC_COLUMNS.map((column) => (
-                  <th
-                    key={column.key}
-                    scope="col"
-                    className="num"
-                    aria-sort={sort.key === column.key ? sort.direction : "none"}
-                  >
-                    <button
-                      type="button"
-                      className="table__sort"
-                      onClick={() => setSort(nextSort(sort, column.key, "descending"))}
-                    >
-                      {column.label}
-                    </button>
-                    <InfoTip label={column.label} inline>
-                      {column.tip}
-                    </InfoTip>
-                  </th>
-                ))}
-                {showNote ? <th scope="col">Note</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {sortPairs(tableRows, sort).map((row) => (
-                <tr key={`${row.a}\u0000${row.b}`}>
-                  <th scope="row">
-                    <span className="mono">{row.a}</span>
-                    {row.coverageAPct === null ||
-                    coverageBand(row.coverageAPct) === "full" ? null : (
-                      <CellNote>{coverageChip(row.coverageAPct)}</CellNote>
-                    )}
-                  </th>
-                  <td>
-                    <span className="mono">{row.b}</span>
-                    {row.coverageBPct === null ||
-                    coverageBand(row.coverageBPct) === "full" ? null : (
-                      <CellNote>{coverageChip(row.coverageBPct)}</CellNote>
-                    )}
-                  </td>
-                  {row.numbers === null ? (
-                    <td className="num muted">not computed</td>
-                  ) : (
-                    <td className="num">{formatShare(row.numbers.overlap)}</td>
-                  )}
-                  <td className="num">
-                    {row.numbers === null ? "—" : formatShare(row.numbers.onlyA)}
-                  </td>
-                  <td className="num">
-                    {row.numbers === null ? "—" : formatShare(row.numbers.onlyB)}
-                  </td>
-                  <td className="num">
-                    {row.numbers === null
-                      ? "—"
-                      : formatCount(row.numbers.sharedCompanies)}
-                  </td>
-                  <td className="num">
-                    {row.numbers === null ? "—" : formatCount(row.numbers.unionCompanies)}
-                  </td>
-                  {showNote ? (
-                    <td className="small muted">{row.note === null ? "" : row.note}</td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableScroll>
-        {disjoint.length > 0 ? (
-          <p className="small muted">
-            {disjoint.length === 1 ? "1 pair shares" : `${disjoint.length} pairs share`}{" "}
-            no companies, so {disjoint.length === 1 ? "it is" : "they are"} not listed:{" "}
-            {disjoint.map((row) => `${row.a}–${row.b}`).join(", ")}.
-          </p>
-        ) : null}
-      </LensSection>
+      />
+      <StackedCompanies view={view} />
     </div>
   );
 }
