@@ -407,45 +407,16 @@
 .stripWrap {
   position: relative;
   min-width: 0;
+  container: lens-strip / inline-size;
 }
 
 .strip {
-  display: flex;
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1.35fr) minmax(0, 1fr)
+    minmax(0, 1.1fr);
   align-items: stretch;
   border-bottom: 1px solid var(--rule);
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  /* No native bar. The fade below is the only signal that there is more to the right,
-   * and it is measured, so it never lies about a strip that fits. */
-  scrollbar-width: none;
-}
-
-.strip::-webkit-scrollbar {
-  display: none;
-}
-
-/* The edge fade. `data-fade` is set from a measured overflow, so a strip whose tabs fit
- * has no fade at all. */
-.stripWrap[data-fade="right"]::after,
-.stripWrap[data-fade="both"]::after {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  right: 0;
-  width: 2.5rem;
-  pointer-events: none;
-  background: linear-gradient(to right, transparent, var(--paper));
-}
-
-.stripWrap[data-fade="left"]::before,
-.stripWrap[data-fade="both"]::before {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  width: 2.5rem;
-  pointer-events: none;
-  background: linear-gradient(to left, transparent, var(--paper));
 }
 
 .stripTab {
@@ -454,12 +425,9 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  flex: 0 0 auto;
-  /* About 130px a tab: five of them fit a 704px column and overflow a 547px one, which
-   * is the behaviour the fade exists for. */
-  min-width: 8.125rem;
+  min-width: 0;
   min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2);
   border: 0;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
@@ -467,7 +435,35 @@
   text-align: left;
   color: var(--graphite);
   cursor: pointer;
-  white-space: nowrap;
+}
+
+@container lens-strip (min-width: 44rem) {
+  .stripTab {
+    padding: var(--space-2) var(--space-3);
+  }
+}
+
+/* On narrow phones (< 34rem / 544px), wrap the five tabs into two rows (2 + 2 + 1) so
+ * every tab fits in the viewport without horizontal scrolling or cramped labels. */
+@container lens-strip (max-width: 33.99rem) {
+  .strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--rule);
+    border-bottom: 0;
+  }
+
+  .stripTab {
+    margin-bottom: 0;
+    box-shadow: inset 0 -1px 0 var(--rule);
+  }
+
+  .stripTab:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .stripTab[aria-selected="true"] {
+    box-shadow: none;
+  }
 }
 
 .stripTab:hover {
@@ -500,13 +496,17 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  max-width: 100%;
   font-size: var(--text-12);
+  line-height: 1.3;
   letter-spacing: 0.01em;
 }
 
 .stripValue {
   display: flex;
   align-items: center;
+  width: 100%;
+  max-width: 100%;
   min-height: 1.5rem;
   font-size: var(--text-20);
   font-weight: 500;
@@ -516,9 +516,9 @@
 
 .stripSub {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: var(--text-12);
+  line-height: 1.35;
+  overflow-wrap: break-word;
   color: var(--graphite);
 }
 
@@ -637,14 +637,9 @@
 .dockTabs {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 2px;
+  flex: 1 1 auto;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.dockTabs::-webkit-scrollbar {
-  display: none;
 }
 
 .dockTab {
@@ -654,7 +649,7 @@
   gap: 0.35rem;
   flex: 0 0 auto;
   min-height: 2rem;
-  padding: 0.25rem 0.5rem;
+  padding: 0.25rem 0.45rem;
   border: 0;
   border-radius: var(--radius);
   background: none;
@@ -664,12 +659,18 @@
   cursor: pointer;
 }
 
+.dockLabel {
+  flex: none;
+}
+
 .dockTab:hover {
   color: var(--ink);
   background: var(--wash);
 }
 
 .dockTab[aria-selected="true"] {
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--ink);
   background: var(--wash-strong);
   font-weight: 500;
@@ -686,7 +687,22 @@
 }
 
 .dockValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums lining-nums;
+}
+
+@media (max-width: 47.99rem) {
+  .dockTabs {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .dockTab {
+    min-height: 1.5rem;
+    padding: 0.15rem 0.35rem;
+  }
 }
 
 .dockActions {
@@ -765,11 +781,9 @@
  */
 .stripBar {
   display: flex;
-  /* A fixed width, not `100%`: the value slot is a flex item sized by its content, so a
-   * percentage width resolves against zero. 7rem is wide enough for a 0.2% segment to
-   * still be a visible sliver and narrow enough to leave the tab's own width to the
-   * sub-label, which is what actually needs the room. */
-  width: 7rem;
+  /* Cap at 7rem while allowing narrower columns on phones to keep all three segments
+   * inside the tab. `.stripValue` sets `width: 100%` so `100%` resolves against the tab. */
+  width: min(7rem, 100%);
   height: 0.875rem;
   border-radius: 2px;
   overflow: hidden;
@@ -792,16 +806,15 @@
 }
 
 /*
- * The exact sub-label carries a decimal on three percentages, which needs about 176px;
- * the compact one drops the decimal and fits the 130px tab. The swap is a media query
- * rather than an ellipsis because an ellipsis would hide a whole tier — the one thing
- * the label exists to prevent.
+ * The exact sub-label carries a decimal on three percentages; the compact one drops the
+ * decimal when the strip container is narrow (open desktop pane or mobile) rather than
+ * hiding a tier behind an ellipsis.
  */
 .subCompact {
   display: none;
 }
 
-@media (max-width: 63.99rem) {
+@container lens-strip (max-width: 42rem) {
   .subExact {
     display: none;
   }
@@ -816,16 +829,16 @@
 /* ------------------------------------------------------------------------- */
 
 /*
- * Rendered on the strip's wrapper, not inside the tab: the strip scrolls horizontally,
- * and a child of a scroll container is clipped by it. Shown on hover and on focus, so a
- * keyboard reader gets the same sentence a mouse reader does; `aria-hidden` because the
- * tab's accessible name already carries it.
+ * Rendered on the strip's wrapper and clamped within its width so it never overflows
+ * narrow containers. Shown on hover and on focus, so a keyboard reader gets the same
+ * sentence a mouse reader does; `aria-hidden` because the tab's accessible name already
+ * carries it.
  */
 .tip {
   position: absolute;
   top: calc(100% + var(--space-1));
   z-index: 30;
-  max-width: 22rem;
+  max-width: min(22rem, 100%);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
