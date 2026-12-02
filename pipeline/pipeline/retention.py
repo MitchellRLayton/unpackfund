@@ -724,6 +724,9 @@ def build_plan(
     `ignore_prefixes` are the operator's explicit exceptions, dropped before the
     decisions — and before every count that feeds a guard.
     """
+    # The clock is read before the listing, not after: the quiet period has to be measured
+    # from when the listing started, or a slow listing silently shortens the protection.
+    moment = now or utc_now()
     full = client.list_objects("")
     listing, ignored = split_ignored(full, ignore_prefixes)
 
@@ -751,7 +754,7 @@ def build_plan(
         staged_id = document["as_of"] if document else None
 
     # Before any decision: while something may be uploading there is no safe plan.
-    refuse_during_upload(listing, {live_id, staged_id}, now or utc_now())
+    refuse_during_upload(listing, {live_id, staged_id}, moment)
 
     # Resolved either way — it is what a `--keep-parent` run would keep, and the
     # refusal still checks it when it is a role. By default it is not a role, so the
@@ -1060,7 +1063,7 @@ def main(argv: list[str] | None = None, *, client: R2Client | None = None) -> in
             ignore_prefixes=args.ignore_prefix or (),
             keep_parent=args.keep_parent,
         )
-    except (RetentionError, release.ReleaseError) as error:
+    except (RetentionError, release.ReleaseError, R2Error) as error:
         print(f"REFUSED: {error}")
         return 2
 

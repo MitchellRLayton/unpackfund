@@ -703,7 +703,11 @@ def client_with(pages: list[bytes], captured: list) -> r2.R2Client:
 
 
 def list_page(keys: list[tuple[str, int]], token: str | None = None, truncated: bool = False) -> bytes:
-    contents = "".join(f"<Contents><Key>{key}</Key><Size>{size}</Size></Contents>" for key, size in keys)
+    contents = "".join(
+        f"<Contents><Key>{key}</Key><Size>{size}</Size>"
+        f"<LastModified>2026-11-20T12:00:00Z</LastModified></Contents>"
+        for key, size in keys
+    )
     body = f'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">{contents}'
     if truncated:
         body += f"<IsTruncated>true</IsTruncated><NextContinuationToken>{token}</NextContinuationToken>"
@@ -757,7 +761,11 @@ def test_list_objects_signs_the_decoded_query(monkeypatch):
 
 
 def test_list_objects_refuses_a_truncated_page_with_no_token():
-    body = b"<ListBucketResult><Contents><Key>a</Key></Contents><IsTruncated>true</IsTruncated></ListBucketResult>"
+    body = (
+        b"<ListBucketResult><Contents><Key>a</Key>"
+        b"<LastModified>2026-11-20T12:00:00Z</LastModified></Contents>"
+        b"<IsTruncated>true</IsTruncated></ListBucketResult>"
+    )
     client = client_with([body], [])
 
     with pytest.raises(R2Error, match="no continuation token"):
@@ -1095,3 +1103,59 @@ def test_list_objects_reads_when_each_object_was_written():
 def test_a_listing_time_that_cannot_be_read_is_an_error():
     with pytest.raises(R2Error, match="LastModified"):
         client_with([_page_written("yesterday")], []).list_objects("")
+
+
+def test_a_listing_entry_with_no_write_time_is_an_error():
+    """A missing LastModified must refuse, not read as "nothing is being written" (D-0030).
+
+    This is the fail-open the second review found: `_written_at` returned None for an absent
+    field, the entry dropped out of the guard's times, and a prune would delete an uploading
+    release. R2 sends the field on every object, so refusing here costs nothing real.
+    """
+    page = (
+        '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        "<Contents><Key>releases/a/x</Key><Size>1</Size></Contents></ListBucketResult>"
+    ).encode()
+
+    with pytest.raises(R2Error, match="no LastModified"):
+        client_with([page], []).list_objects("")
+
+
+def test_a_listing_the_prune_cannot_read_refuses_instead_of_crashing(capsys):
+    """An unreadable listing exits 2 with a REFUSED line, not an uncaught traceback (D-0030)."""
+
+    class Unreadable(FakeBucket):
+        def list_objects(self, prefix: str = "") -> list[ObjectEntry]:
+            raise R2Error("ListObjectsV2", 0, "listing entry has no LastModified", prefix or None)
+
+    fake = Unreadable({})
+    before = dict(fake.objects)
+
+    assert retention.main(["plan"], client=fake) == 2
+    assert fake.objects == before
+    assert "REFUSED" in capsys.readouterr().out
+
+
+def test_the_clock_is_read_before_the_listing(monkeypatch):
+    """The quiet period runs from when the listing started, so a slow listing cannot shorten it."""
+
+    order: list[str] = []
+    fake = _arriving(written_at=PRUNE_AT - timedelta(minutes=1))
+    real_list = fake.list_objects
+
+    def slow_list(prefix: str = "") -> list[ObjectEntry]:
+        order.append("list")
+        return real_list(prefix)
+
+    monkeypatch.setattr(fake, "list_objects", slow_list)
+
+    def clock() -> datetime:
+        order.append("clock")
+        return PRUNE_AT
+
+    monkeypatch.setattr(retention, "utc_now", clock)
+
+    with pytest.raises(retention.RetentionError, match="may still be uploading"):
+        retention.build_plan(fake, force=True, today=PRUNE_AT.date())
+
+    assert order.index("clock") < order.index("list")

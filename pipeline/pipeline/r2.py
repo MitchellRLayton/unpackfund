@@ -46,11 +46,14 @@ DELETE_BATCH_LIMIT = 1000
 S3_NAMESPACE = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 
 
-def _written_at(text: str | None, prefix: str) -> datetime | None:
-    """A listing's `LastModified` as an aware time. One that cannot be read is an error:
-    the prune waits on these times, and silence would read as "nothing is being written"."""
-    if not text:
-        return None
+def _written_at(text: str | None, prefix: str) -> datetime:
+    """A listing's `LastModified` as an aware time. One that is missing or cannot be read is
+    an error: the prune waits on these times, and silence would read as "nothing is being
+    written", which is the one reading that lets a prune delete an uploading release."""
+    if not text or not text.strip():
+        raise R2Error(
+            "ListObjectsV2", 0, "listing entry has no LastModified", prefix or None
+        )
     try:
         stamp = datetime.fromisoformat(text.strip())
     except ValueError as error:

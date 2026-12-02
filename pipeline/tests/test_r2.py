@@ -107,8 +107,8 @@ def test_get_raises_r2_error_with_status():
 
 def test_list_keys_parses_the_xml():
     body = (
-        b"<ListBucketResult><Contents><Key>releases/a/manifest.json</Key></Contents>"
-        b"<Contents><Key>releases/a/funds/VOO.json</Key></Contents></ListBucketResult>"
+        b"<ListBucketResult><Contents><Key>releases/a/manifest.json</Key><LastModified>2026-11-30T20:00:00Z</LastModified></Contents>"
+        b"<Contents><Key>releases/a/funds/VOO.json</Key><LastModified>2026-11-30T20:01:00Z</LastModified></Contents></ListBucketResult>"
     )
     client = make_client([], FakeResponse(body))
     assert client.list_keys("releases/") == ["releases/a/manifest.json", "releases/a/funds/VOO.json"]
