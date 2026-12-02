@@ -689,3 +689,143 @@ def test_the_leveraged_note_reports_the_total_when_some_swaps_could_not_be_named
     )
     html = fund_pages.render_page(document, issuer_funds=[])
     assert "the ones listed add up to 97.56%" in html
+
+
+# --- the funds directory: one coverage figure per fund (ADR-0032) ------------------------------
+
+
+def _verify_live_script():
+    """``scripts/verify-live.py`` has a hyphenated name, so it is imported by path."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "verify-live.py"
+    spec = importlib.util.spec_from_file_location("verify_live_for_exposure", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _swap_fund_and_plain_fund():
+    swapped = _exposed_document()
+    plain = fixtures.sample_document()
+    plain["ticker"] = "PLAIN"
+    return swapped, plain
+
+
+def _directory_rows(release) -> dict:
+    import json
+
+    return json.loads((release / "catalogue.json").read_text())["funds"]
+
+
+def test_the_directory_publishes_the_coverage_the_fund_page_shows(tmp_path):
+    """The filed swap rows name no company, so the filing reads (500 + 500) of a gross
+    500 + 500 + 100 + 200 + 20 + 9,080 = 10,400 bp, which is 9.6% mapped. The page reads the
+    exposure view, 9,500 / 9,500 = 100.0%, and the directory row has to say the same."""
+    swapped, plain = _swap_fund_and_plain_fund()
+    assert swapped["coverage_pct"] == 9.6
+    assert swapped["exposure"]["coverage_pct"] == 100.0
+
+    release = fixtures.write_release(tmp_path, [plain, swapped])
+
+    rows = _directory_rows(release)
+    assert rows["TEST"][3] == 100.0
+    # A fund with no exposure view keeps its own figure, and the fund document is untouched.
+    assert rows["PLAIN"][3] == plain["coverage_pct"]
+    assert swapped["coverage_pct"] == 9.6
+
+
+def test_the_live_page_check_agrees_for_a_swap_fund(tmp_path, monkeypatch):
+    """``verify-live.py --sample`` compares a page's "N% of weight mapped" with the directory
+    row. Run that very check over a generated page and a built catalogue."""
+    import json
+
+    from pipeline import fund_pages
+
+    script = _verify_live_script()
+    document = _exposed_document()
+    release = fixtures.write_release(tmp_path, [document])
+    catalogue = json.loads((release / "catalogue.json").read_text())
+    page = fund_pages.render_page(document, issuer_funds=[])
+    monkeypatch.setattr(script, "fetch", lambda url: page.encode())
+
+    problems = script.Problems()
+    script.check_pages("https://example.test", catalogue, ["TEST"], problems)
+
+    assert problems == []
+
+
+@pytest.mark.parametrize(
+    "ticker, wrong",
+    [
+        ("TEST", 9.6),  # the as-filed figure on a fund whose page shows the exposure view
+        ("PLAIN", 12.3),  # any other figure on a fund with no view
+    ],
+)
+def test_the_validator_refuses_a_directory_row_that_disagrees_with_the_fund(
+    tmp_path, capsys, ticker, wrong
+):
+    import json
+
+    from pipeline import validate
+
+    swapped, plain = _swap_fund_and_plain_fund()
+    release = fixtures.write_release(tmp_path, [plain, swapped])
+    assert validate.validate(release) == 0, capsys.readouterr().out
+    capsys.readouterr()
+    path = release / "catalogue.json"
+    catalogue = json.loads(path.read_text())
+    assert catalogue["funds"][ticker][3] != wrong
+    catalogue["funds"][ticker][3] = wrong
+    path.write_text(json.dumps(catalogue))
+
+    assert validate.validate(release) > 0
+    assert f"FAIL catalogue.coverage_pct: {ticker}" in capsys.readouterr().out
+
+
+def test_the_validator_counts_zero_weight_company_rows_as_the_manifest_builder_does(tmp_path, capsys):
+    """A company whose weight rounds to 0 bp is still one the release names. ``build_manifest``
+    counts it, so ``_check_manifest`` must too: ``_check_reverse_index`` skips such rows, and
+    copying that filter into the count would refuse every release that holds one. Here c_a,
+    c_b (0 bp, as filed) and c_c (0 bp, only in the exposure view) are three companies."""
+    from pipeline import manifest, validate
+
+    def row(company_id, weight_bp):
+        return {
+            "company_id": company_id,
+            "name": company_id,
+            "ticker": None,
+            "asset_cat": "equity",
+            "weight_bp": weight_bp,
+        }
+
+    funds = [
+        {
+            "ticker": "FILED",
+            "etf": False,
+            "coverage_pct": 100.0,
+            "holdings": [row("c_a", 10_000), row("c_b", 0)],
+        },
+        {
+            "ticker": "SWAP",
+            "etf": False,
+            "coverage_pct": 0.0,
+            "holdings": [row("c_a", 500)],
+            "exposure": {"holdings": [row("c_a", 10_000), row("c_c", 0)]},
+        },
+    ]
+    release_dir = tmp_path / fixtures.FIXTURE_RELEASE_ID
+    built = manifest.build_manifest(
+        release_id=fixtures.FIXTURE_RELEASE_ID,
+        funds=funds,
+        files=[{"path": f"funds/{fund['ticker']}.json", "bytes": 0, "sha256": ""} for fund in funds],
+        rung_counts={},
+        asset_cat_counts={},
+    )
+    assert built["company_count"] == 3
+
+    report = validate.Report()
+    validate._check_manifest(built, funds, report, release_dir)
+
+    assert report.failures == 0, capsys.readouterr().out

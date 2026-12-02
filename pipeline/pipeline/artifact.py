@@ -313,6 +313,25 @@ def holding_row(
 FUND_OF_FUNDS_FIELDS = ("components", "lookthrough")
 
 
+def _exposure_block(document: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``exposure`` view a document is read through, or ``None`` when it is read as filed."""
+    block = document.get("exposure")
+    if isinstance(block, dict) and block.get("holdings"):
+        return block
+    return None
+
+
+def shown_coverage_pct(document: dict[str, Any]) -> float | None:
+    """The one coverage figure a reader is given for a fund (ADR-0032).
+
+    A fund with an ``exposure`` view is shown through it, so its page states that view's
+    coverage while the document's own ``coverage_pct`` stays the filed figure. The
+    ``catalogue.json`` row and the validator's check of that row read it from here, so the
+    funds directory and the fund page cannot state two numbers for one fund.
+    """
+    return (_exposure_block(document) or document).get("coverage_pct")
+
+
 def company_rows(document: dict[str, Any]) -> list[dict[str, Any]]:
     """The rows that say how much of each company a fund gives its holder (ADR-0032).
 
@@ -325,8 +344,8 @@ def company_rows(document: dict[str, Any]) -> list[dict[str, Any]]:
     ``weight_bp``; only the filed rows carry ``asset_cat``, so a caller that needs the asset
     class reads ``holdings`` itself.
     """
-    block = document.get("exposure")
-    if isinstance(block, dict) and block.get("holdings"):
+    block = _exposure_block(document)
+    if block:
         return block["holdings"]
     return document.get("holdings") or []
 
@@ -341,8 +360,8 @@ def exposure_view(document: dict[str, Any]) -> dict[str, Any]:
     browser does the same in ``web/lib/exposure.ts``, and the fund page generator calls this
     once at the top so every section of one page reads one vector.
     """
-    block = document.get("exposure")
-    if not (isinstance(block, dict) and block.get("holdings")):
+    block = _exposure_block(document)
+    if not block:
         return document
     rows = [
         holding_row(
@@ -359,7 +378,7 @@ def exposure_view(document: dict[str, Any]) -> dict[str, Any]:
         **document,
         "as_filed_holdings": document.get("holdings"),
         "holdings": rows,
-        "coverage_pct": block["coverage_pct"],
+        "coverage_pct": shown_coverage_pct(document),
         "metrics": block["metrics"],
         **category_fields(rows),
         **identified_fields(rows),

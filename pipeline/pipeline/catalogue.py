@@ -53,7 +53,7 @@ from typing import Any, Iterable, Sequence
 
 from . import benchmarks as benchmarks_mod
 from . import company_countries as company_countries_mod
-from .artifact import canonical_bytes, company_rows, sha256_hex
+from .artifact import canonical_bytes, company_rows, sha256_hex, shown_coverage_pct
 
 #: Tickers that do not start with a letter share one shard.
 SHARD_OTHER = "_"
@@ -130,6 +130,10 @@ def catalogue_object(
     net_assets]``. The app's ``loadCatalogue`` is the only reader, so a positional
     format with one documented order is cheaper than a self-describing one nobody
     reads.
+
+    ``coverage_pct`` is the figure the fund's page states (``artifact.shown_coverage_pct``):
+    for a fund with an ``exposure`` view (ADR-0032) it is the view's coverage, while the fund
+    document's own ``coverage_pct`` stays the filed one.
 
     ``net_assets`` is the fund's own filed N-PORT figure in whole dollars, or
     ``null`` when the filing reports none — never a zero standing in for "unknown".
@@ -415,7 +419,7 @@ def write_release_objects(
                     "name": document["name"],
                     "issuer": document["issuer"],
                     "etf": document["etf"],
-                    "coverage_pct": document["coverage_pct"],
+                    "coverage_pct": shown_coverage_pct(document),
                     # The fund document carries the size so a fund page can show it;
                     # the catalogue is a projection of the documents, never a second
                     # read of the filing (the validator gates that equality).
