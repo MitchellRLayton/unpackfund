@@ -446,12 +446,12 @@ describe("the guards around a paste", () => {
       (column("Mix A").getByRole("button", { name: "Add 0 funds" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
-    // The added field says the same thing, so a full side has one explanation, twice.
+    // One explanation, not two: the add field above already says why both controls are off.
     expect(
       column("Mix A").getAllByText(
         "A mix holds up to 40 funds. Remove one to add another.",
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 });
 
@@ -462,7 +462,15 @@ describe("two paste boxes on one page", () => {
     const a = textareaFor("Mix A");
     const b = textareaFor("Mix B");
     expect(a).not.toBe(b);
-    expect(a.id).not.toBe(b.id);
+
+    // The id that has to be per-instance is the one `aria-describedby` points at: a
+    // hardcoded one would describe the second column's box with the first column's hint.
+    const hintA = document.getElementById(a.getAttribute("aria-describedby") ?? "");
+    const hintB = document.getElementById(b.getAttribute("aria-describedby") ?? "");
+    expect(hintA).toBeTruthy();
+    expect(hintB).toBeTruthy();
+    expect(hintA?.id).not.toBe(hintB?.id);
+    expect(hintA?.textContent).toContain("A bare number is a percent");
 
     fireEvent.change(a, { target: { value: "VOO 50%" } });
     fireEvent.change(b, { target: { value: "VTI 50%" } });
@@ -478,6 +486,16 @@ describe("two paste boxes on one page", () => {
     expect(within(previewA).queryByText("VTI")).toBeNull();
     expect(within(previewB).getByText("VTI")).toBeTruthy();
     expect(within(previewB).queryByText("VOO")).toBeNull();
+
+    // The disclosure names its own column too — the add field already says
+    // "Add a fund to Mix A", and a screen reader's control list shows both boxes.
+    const nameOf = (side: "Mix A" | "Mix B") =>
+      column(side)
+        .getByText(/^Paste a list/)
+        .textContent?.replace(/\s+/g, " ")
+        .trim();
+    expect(nameOf("Mix A")).toBe("Paste a list into Mix A");
+    expect(nameOf("Mix B")).toBe("Paste a list into Mix B");
 
     // Two disclosures mounted together must not share a DOM id.
     const ids = [...document.querySelectorAll("[id]")].map((node) => node.id);

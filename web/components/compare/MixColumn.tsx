@@ -70,7 +70,7 @@ export function MixColumn({
   onNeedNames: () => void;
   onAdd: (ticker: string, cls?: string) => void;
   /** One atomic write of a pasted list, resolved against the release already. */
-  onPaste: (additions: FundWeight[]) => void;
+  onPaste: (additions: FundWeight[]) => number;
   onRemove: (ticker: string) => void;
   onWeight: (ticker: string, weightBp: number) => void;
   onScale: () => void;
@@ -210,7 +210,6 @@ export function MixColumn({
          * fund, the box is for the list a visitor already has. */}
         <PasteFundList
           label={label}
-          entriesCount={entries.length}
           present={present}
           catalog={catalog}
           release={release}

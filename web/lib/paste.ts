@@ -210,15 +210,17 @@ function amountIn(
   mode: EntryMode,
   options: PreviewOptions,
 ): { amount: number } | { problem: string } {
-  if (row.problem) return { problem: row.problem };
   // Cash is refused here, in the live preview, rather than surviving to the submit and
   // failing there: a line the button offered to add and then refused is the worst of both.
+  // It is answered *before* a line's own parse problem, because on a surface with no cash
+  // row the refusal is the whole answer: `cash $10,000` and two `cash` lines would
+  // otherwise report an amount or a duplicate for a holding that can never be written.
   // The reason is `holdings.resolveEntry`'s (`allowCash: false`), condensed to the one
-  // line a preview row has room for — a cash line on this surface never reaches the
-  // submit, so the two sentences are never both on screen to disagree.
+  // line a preview row has room for.
   if (row.isCash && options.allowCash === false) {
     return { problem: "Cash cannot be compared: a comparison is between funds." };
   }
+  if (row.problem) return { problem: row.problem };
   if (row.percent !== null) {
     const bp = Math.round(row.percent * 100);
     return { amount: mode === "bp" ? bp : bpToCents(bp) };

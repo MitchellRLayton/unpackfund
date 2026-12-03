@@ -13,8 +13,10 @@ import { Notice } from "./compare-ui";
 
 /**
  * What a side of `/compare` can hold, which is narrower than the Portfolio's list: funds
- * only, percentages only, and no cash row. The preview refuses what this page cannot
- * write, so a line the button counts is a line the add will actually make.
+ * only, percentages only, and no cash row. `previewPaste` refuses those lines, so a dollar
+ * or cash row never reaches the submit — but the button's count is only "lines the preview
+ * could read": whether a symbol is a fund this release publishes is `resolveEntry`'s
+ * question at submit, so the number the button shows can fall when the add actually runs.
  */
 const COMPARE_PASTE = { allowCash: false, allowDollars: false } as const;
 
@@ -37,14 +39,16 @@ interface Feedback {
  * Nothing is written until every line has been resolved against the release, and then the
  * whole list goes in one `onPaste` write — a paste that half-fails adds the lines that
  * worked and names the ones that did not, rather than leaving a mix in a state nobody
- * chose. That is `HoldingsPane.applyPaste`'s rule, kept here line for line.
+ * chose. That is the rule `HoldingsPane.applyPaste` keeps, and the notice reports the
+ * count `onPaste` actually wrote rather than the count it hoped to.
  *
- * Both columns mount at once, so every DOM id comes from `useId()`: two `Paste a list`
- * disclosures with the same hardcoded id would point one label at the other column's box.
+ * Both columns mount at once, so the id that ties the box to its hint comes from `useId()`:
+ * a hardcoded one would describe the second column's box with the first column's hint.
+ * These are the only two paste boxes the site renders on one page, so this is the only
+ * place that collision is reachable.
  */
 export function PasteFundList({
   label,
-  entriesCount,
   present,
   catalog,
   release,
@@ -54,9 +58,7 @@ export function PasteFundList({
 }: {
   /** `Mix A` or `Mix B`: the column this box writes to, and the name its refusals use. */
   label: string;
-  /** How many funds this side holds now — the `MAX_HOLDINGS` cap is counted from here. */
-  entriesCount: number;
-  /** Tickers currently on this side, so a paste cannot duplicate one. */
+  /** Tickers currently on this side: the `MAX_HOLDINGS` cap and the duplicates both read it. */
   present: readonly string[];
   /** Published fund tickers, for `resolveEntry`. */
   catalog: string[];
@@ -69,10 +71,9 @@ export function PasteFundList({
   tickersState: LoadState<string[]>;
   /** This side already holds `MAX_HOLDINGS` funds. */
   full: boolean;
-  /** One atomic write of everything the paste resolved. */
-  onPaste: (additions: FundWeight[]) => void;
+  /** One atomic write of everything the paste resolved; returns how many rows it wrote. */
+  onPaste: (additions: FundWeight[]) => number;
 }) {
-  const textareaId = useId();
   const hintId = useId();
 
   const [pasteText, setPasteText] = useState("");
@@ -97,8 +98,9 @@ export function PasteFundList({
    * the reader their funds do not exist because a fetch has not finished.
    */
   async function applyPaste() {
-    const lines = previewPaste(parsePaste(pasteText), "bp", COMPARE_PASTE);
-    const usable = lines.filter((line) => !line.problem);
+    // The same reading the preview is showing, not a second parse of the same text: what
+    // the visitor is looking at is what this button acts on.
+    const usable = pasteLines.filter((line) => !line.problem);
     if (usable.length === 0) return;
     if (tickersState.status === "error") {
       setFeedback({
@@ -120,9 +122,12 @@ export function PasteFundList({
     setPasting(true);
     const additions: FundWeight[] = [];
     const problems: string[] = [];
+    // `present` is the list this box was rendered against, so these two guards describe the
+    // page the visitor was looking at. A same-side edit during the awaits below is caught by
+    // `append`, which never writes a duplicate or a row past `MAX_HOLDINGS`.
     const taken = new Set(present);
     for (const line of usable) {
-      if (entriesCount + additions.length >= MAX_HOLDINGS) {
+      if (present.length + additions.length >= MAX_HOLDINGS) {
         problems.push(`${label} holds at most ${formatCount(MAX_HOLDINGS)} funds.`);
         break;
       }
@@ -150,38 +155,42 @@ export function PasteFundList({
     }
     setPasting(false);
 
-    if (additions.length > 0) {
-      onPaste(additions);
-      setPasteText("");
-    }
+    // The store is the writer, so it is the only thing that knows how many rows landed:
+    // `append` drops a fund the side gained while these lines were resolving, and the
+    // notice must say what happened rather than what was hoped for. The text stays in the
+    // box when nothing landed, so a typo can be corrected rather than retyped from memory.
+    const written = additions.length > 0 ? onPaste(additions) : 0;
+    if (additions.length > 0) setPasteText("");
     setFeedback({
       tone: problems.length > 0 ? "alert" : "quiet",
       title:
-        additions.length === 0
+        written === 0
           ? "Nothing from the paste could be added"
-          : `Added ${formatCount(additions.length)} ${
-              additions.length === 1 ? "fund" : "funds"
-            }`,
-      // The text stays in the box when nothing landed, so a typo can be corrected rather
-      // than retyped from memory.
+          : `Added ${formatCount(written)} ${written === 1 ? "fund" : "funds"}`,
       body:
         problems.length > 0
           ? problems.join(" ")
-          : "Check the amounts against your own split before sharing the link.",
+          : written === 0
+            ? "Every fund on this list is already on this side."
+            : "Check the amounts against your own split before sharing the link.",
     });
   }
 
   return (
     <div className="stack stack--tight">
       <details>
-        <summary className="small muted">Paste a list</summary>
+        <summary className="small muted">
+          Paste a list
+          {/* The add field names its column ("Add a fund to Mix A"), so the disclosure
+           * does too — two of these open at once share one page. */}
+          <span className="visually-hidden"> into {label}</span>
+        </summary>
         <div className="field">
           <p className="field__hint" id={hintId}>
             One per line, like <span className="mono">VTI 60%</span> or{" "}
             <span className="mono">VXUS 40</span>. A bare number is a percent.
           </p>
           <textarea
-            id={textareaId}
             aria-label={`Funds to paste into ${label}, one per line`}
             aria-describedby={hintId}
             placeholder={"VTI 60%\nVXUS 40%"}
@@ -234,11 +243,6 @@ export function PasteFundList({
               </span>
             ) : null}
           </div>
-          {full ? (
-            <p className="field__hint">
-              A mix holds up to {MAX_HOLDINGS} funds. Remove one to add another.
-            </p>
-          ) : null}
         </div>
       </details>
 

@@ -130,6 +130,17 @@ describe("previewPaste on a surface with no dollars and no cash", () => {
     expect(previewCounts(lines)).toEqual({ usable: 0, refused: 1 });
   });
 
+  it("answers cash before anything else is wrong with the line", () => {
+    // A cash row can never be written here, so a duplicate or an over-large amount must not
+    // become the message: the reason the line is refused is that this page has no cash row.
+    const lines = previewPaste(parsePaste("cash $10,000\ncash 20%"), "bp", compare);
+    expect(lines.map((line) => line.problem)).toEqual([
+      "Cash cannot be compared: a comparison is between funds.",
+      "Cash cannot be compared: a comparison is between funds.",
+    ]);
+    expect(previewCounts(lines)).toEqual({ usable: 0, refused: 2 });
+  });
+
   it("still reads the lines the page can hold", () => {
     const lines = previewPaste(parsePaste("VOO 60\nVTI 40%"), "bp", compare);
     expect(lines.map((line) => line.amount)).toEqual([6_000, 4_000]);
