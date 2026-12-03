@@ -794,4 +794,56 @@ describe("the three parts of each mix", () => {
     expect(mixed.profile.fundPairs[1]?.overlap).toBeCloseTo(0.35, 12);
     expect(mixed.profile.fundPairs[1]?.sharedCompanies).toBe(2);
   });
+
+  it("keeps short-vs-long companies out of shared tilt and tracks net short weight", () => {
+    // MKTN-shaped case: alpha is shared (+60 vs +20 -> +40 tilt), beta is short in A (-20)
+    // and long in B (+30 -> B alone), gamma (+40) in A alone, delta (+50) in B alone.
+    const shortA = fund("SHRT", [
+      holding("alpha", 6000),
+      holding("beta", -2000),
+      holding("gamma", 4000),
+    ]);
+    const longB = fund("LNGG", [
+      holding("alpha", 2000),
+      holding("beta", 3000),
+      holding("delta", 5000),
+    ]);
+    const { profile: mixed } = compare([shortA], [longB]);
+
+    expect(mixed.overlapPct).toBeCloseTo(0.2, 12);
+    expect(mixed.sharedCount).toBe(1);
+    expect(mixed.parts.tiltA).toBeCloseTo(0.4, 12);
+    expect(mixed.parts.tiltB).toBeCloseTo(0, 12);
+    expect([mixed.parts.tiltACount, mixed.parts.tiltBCount]).toEqual([1, 0]);
+    expect(mixed.parts.aloneA).toBeCloseTo(0.4, 12);
+    expect(mixed.parts.aloneB).toBeCloseTo(0.8, 12);
+    expect(mixed.parts.shortA).toBeCloseTo(-0.2, 12);
+    expect(mixed.parts.shortB).toBeCloseTo(0, 12);
+    expect(mixed.onlyACount).toBe(1);
+    expect(mixed.onlyBCount).toBe(2);
+    expect(mixed.overlapPct + mixed.parts.tiltA + mixed.parts.aloneA).toBeCloseTo(1, 12);
+    expect(mixed.overlapPct + mixed.parts.tiltB + mixed.parts.aloneB).toBeCloseTo(1, 12);
+    expect(mixed.a.coverage).toBeCloseTo(0.8, 12);
+
+    // OHFGX-shaped leveraged long-short case: long traced weight exceeds 100% (110%) while
+    // net covered weight is 95%, and a short position in delta (-15%) meets B's +30%.
+    const levShort = fund("LEVS", [
+      holding("alpha", 7000),
+      holding("gamma", 4000),
+      holding("delta", -1500),
+    ]);
+    const { profile: leveraged } = compare([levShort], [longB]);
+    expect(leveraged.overlapPct).toBeCloseTo(0.2, 12);
+    expect(leveraged.parts.tiltA).toBeCloseTo(0.5, 12);
+    expect(leveraged.parts.tiltB).toBeCloseTo(0, 12);
+    expect([leveraged.parts.tiltACount, leveraged.parts.tiltBCount]).toEqual([1, 0]);
+    expect(leveraged.parts.aloneA).toBeCloseTo(0.4, 12);
+    expect(leveraged.parts.aloneB).toBeCloseTo(0.8, 12);
+    expect(leveraged.parts.shortA).toBeCloseTo(-0.15, 12);
+    expect(leveraged.parts.shortB).toBeCloseTo(0, 12);
+    expect(
+      leveraged.overlapPct + leveraged.parts.tiltA + leveraged.parts.aloneA,
+    ).toBeCloseTo(1.1, 12);
+    expect(leveraged.a.coverage).toBeCloseTo(0.95, 12);
+  });
 });

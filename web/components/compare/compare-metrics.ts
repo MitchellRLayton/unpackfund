@@ -161,18 +161,23 @@ export interface FootprintMatrixData {
 
 /**
  * Each mix's traced weight beyond what both hold, in two parts. For a mix:
- * `overlap + tilt + alone` is its traced weight, the same total as `overlap + onlyA`.
+ * `overlap + tilt + alone` is its long traced weight (`overlap + onlyA`), while `short`
+ * holds any net short company weight excluded from long-only overlap
+ * (`overlap + tilt + alone + short === coverage`).
  */
 export interface OverlapParts {
-  /** Extra weight in companies both mixes hold: `Σ max(0, w_own − w_other)`. */
+  /** Extra weight in companies both mixes hold long (`w_A > 0 && w_B > 0`): `Σ max(0, w_own − w_other)`. */
   tiltA: number;
   tiltB: number;
-  /** Companies where that side's weight is the larger. */
+  /** Companies both mixes hold long where that side's weight is the larger. */
   tiltACount: number;
   tiltBCount: number;
-  /** Weight in companies the other mix does not hold. */
+  /** Long weight in companies the other mix does not hold long (`w_other <= 0`). */
   aloneA: number;
   aloneB: number;
+  /** Net short company weight (`Σ_{w < 0} w`, `<= 0`), excluded from long-only overlap. */
+  shortA: number;
+  shortB: number;
 }
 
 /**
@@ -515,21 +520,27 @@ function overlapParts(rows: readonly OverlapRow[]): OverlapParts {
     tiltBCount: 0,
     aloneA: 0,
     aloneB: 0,
+    shortA: 0,
+    shortB: 0,
   };
   for (const row of rows) {
-    // Long positions only, as the overlap itself is computed.
+    if (row.weightA < 0) parts.shortA += row.weightA;
+    if (row.weightB < 0) parts.shortB += row.weightB;
+    // Long positions only, matching `buildOverlap`'s `inBoth = posA > 0 && posB > 0`.
     const a = Math.max(0, row.weightA);
     const b = Math.max(0, row.weightB);
-    // "Alone" is the holdings tabs' own partition: held here, absent there.
-    if (row.weightB === 0) parts.aloneA += a;
-    else if (a - b > SAME_WEIGHT) {
-      parts.tiltA += a - b;
-      parts.tiltACount += 1;
-    }
-    if (row.weightA === 0) parts.aloneB += b;
-    else if (b - a > SAME_WEIGHT) {
-      parts.tiltB += b - a;
-      parts.tiltBCount += 1;
+    if (a > 0 && b > 0) {
+      if (a - b > SAME_WEIGHT) {
+        parts.tiltA += a - b;
+        parts.tiltACount += 1;
+      } else if (b - a > SAME_WEIGHT) {
+        parts.tiltB += b - a;
+        parts.tiltBCount += 1;
+      }
+    } else {
+      // A net short on one side leaves the other side's long holding in "alone" and `onlyRows`.
+      parts.aloneA += a;
+      parts.aloneB += b;
     }
   }
   return parts;

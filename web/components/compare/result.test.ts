@@ -168,6 +168,16 @@ describe("sharedRows and onlyRows", () => {
     expect(onlyRows(rows, "a").map((entry) => entry.weightA)).toEqual([0.2]);
     expect(onlyRows(rows, "b").map((entry) => entry.weightB)).toEqual([0.2]);
   });
+
+  it("puts a company held long here and short there into Only rows, never Shared", () => {
+    const withShorts = [
+      row("c_0000000001", -0.2, 0.3, "ShortA"),
+      row("c_0000000002", 0.4, -0.1, "ShortB"),
+    ];
+    expect(sharedRows(withShorts)).toEqual([]);
+    expect(onlyRows(withShorts, "a").map((entry) => entry.name)).toEqual(["ShortB"]);
+    expect(onlyRows(withShorts, "b").map((entry) => entry.name)).toEqual(["ShortA"]);
+  });
 });
 
 describe("sortSharedRows", () => {

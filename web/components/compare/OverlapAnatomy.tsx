@@ -186,7 +186,16 @@ export function OverlapAnatomy({ profile }: { profile: CompareProfile }) {
   const link = useLinked<Part>();
   const sort = useColumnSort<PartColumn>();
   const { a, b, overlapPct, onlyA, onlyB, overlapBand, parts, sharedPlacement } = profile;
-  const untraced = 1 - a.coverage > NEGLIGIBLE || 1 - b.coverage > NEGLIGIBLE;
+  const longA = overlapPct + onlyA;
+  const longB = overlapPct + onlyB;
+  const hasShorts = parts.shortA < -NEGLIGIBLE || parts.shortB < -NEGLIGIBLE;
+  const barScale = Math.max(1, longA, longB);
+  const untraced =
+    barScale <= 1 + NEGLIGIBLE && (1 - longA > NEGLIGIBLE || 1 - longB > NEGLIGIBLE);
+  const shortSummaries = [
+    parts.shortA < -NEGLIGIBLE ? `${a.label} ${formatShare(parts.shortA)}` : null,
+    parts.shortB < -NEGLIGIBLE ? `${b.label} ${formatShare(parts.shortB)}` : null,
+  ].filter((item): item is string => item !== null);
 
   const partRows: PartRow[] = [
     {
@@ -247,6 +256,7 @@ export function OverlapAnatomy({ profile }: { profile: CompareProfile }) {
             className: side === "a" ? styles.partOnlyA : styles.partOnlyB,
           },
         ]}
+        total={barScale}
         link={link}
       />
     );
@@ -278,7 +288,7 @@ export function OverlapAnatomy({ profile }: { profile: CompareProfile }) {
         <div className={styles.bars}>
           {bar("a")}
           {bar("b")}
-          <ScaleRow />
+          <ScaleRow max={barScale} />
         </div>
 
         <LinkedLegend
@@ -336,10 +346,12 @@ export function OverlapAnatomy({ profile }: { profile: CompareProfile }) {
             </tbody>
             <tfoot>
               <tr>
-                <th scope="row">Traced to a company</th>
-                <td className="num">{formatShare(overlapPct + onlyA)}</td>
-                <td className="num">{formatShare(overlapPct + onlyB)}</td>
-                <DeltaCell a={overlapPct + onlyA} b={overlapPct + onlyB} />
+                <th scope="row">
+                  {hasShorts ? "Traced to a company (long)" : "Traced to a company"}
+                </th>
+                <td className="num">{formatShare(longA)}</td>
+                <td className="num">{formatShare(longB)}</td>
+                <DeltaCell a={longA} b={longB} />
                 <td className="num">{formatCount(profile.unionCount)} in either</td>
               </tr>
             </tfoot>
@@ -349,6 +361,9 @@ export function OverlapAnatomy({ profile }: { profile: CompareProfile }) {
         <p className="small muted">
           Extra weight is what a mix holds in a shared company beyond the other&apos;s.
           {untraced ? " The empty end of a bar is weight not traced to a company." : ""}
+          {hasShorts
+            ? ` Overlap counts long positions only; short company positions (${shortSummaries.join(", ")}) are excluded here and netted into Covered above (${a.label} ${formatShare(a.coverage)}, ${b.label} ${formatShare(b.coverage)}).`
+            : ""}
         </p>
 
         {profile.fundPairs.length > 0 ? (

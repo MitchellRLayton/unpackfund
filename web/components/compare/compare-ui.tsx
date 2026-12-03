@@ -5,7 +5,7 @@
 
 import type { CountryTier } from "@/lib/country-tier";
 import type { DiversificationBand } from "@/lib/effective-holdings-view";
-import { deltaInkClass, formatSignedDelta, isPpZero } from "@/lib/format";
+import { deltaInkClass, formatPct1, formatSignedDelta, isPpZero } from "@/lib/format";
 import type { SizeBand } from "@/lib/types";
 
 import styles from "./compare.module.css";
@@ -115,14 +115,15 @@ export function BarRow<K extends string>({
   );
 }
 
-export function ScaleRow() {
+export function ScaleRow({ max = 1 }: { max?: number }) {
+  const scaled = max > 1 + NEGLIGIBLE;
   return (
     <div className={styles.scaleRow} aria-hidden="true">
       <span />
       <div className={styles.barScale}>
         <span>0%</span>
-        <span>50%</span>
-        <span>100%</span>
+        <span>{scaled ? formatPct1(max / 2) : "50%"}</span>
+        <span>{scaled ? formatPct1(max) : "100%"}</span>
       </div>
     </div>
   );

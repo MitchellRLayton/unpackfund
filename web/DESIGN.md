@@ -230,6 +230,10 @@ from its size. Two measured constraints shaped the values:
   apart, so the ramp changes hue as it goes; a pair that is close in lightness is never adjacent. `giant` and `mid` are
   both deep and sit two steps apart, which is the arrangement the test permits.
 
+`web/lib/theme.test.ts` holds both floors in both schemes, and `pipeline/tests/test_fund_pages_size.py` holds the page's
+half: every band draws its own segment class, the legend swatch reuses it, and a computed bar still prints every name
+and number. Colour is reinforcement in both — remove it and the page still reads.
+
 ### One blue on `/compare` (operator's decision, 2026-12-03, D-0032)
 
 The Company size bar on `/compare`, and the Blend Lab's size bar, draw **one blue at five strengths**: `--band-giant`
@@ -254,10 +258,6 @@ This exception covers company size on `/compare` only. Another one-colour chart 
 - A table starts in the order the page computed, with no column marked, and sorts on its column buttons.
 - Overlap anatomy draws each mix in three parts: shared weight in ink, extra weight in shared companies in the mix's
   fund colour, and companies only that mix holds as an outlined tint of it.
-
-`web/lib/theme.test.ts` holds both floors in both schemes, and `pipeline/tests/test_fund_pages_size.py` holds the page's
-half: every band draws its own segment class, the legend swatch reuses it, and a computed bar still prints every name
-and number. Colour is reinforcement in both — remove it and the page still reads.
 
 **Row shading (operator's instruction, 2026-11-02).** A company the visitor holds as a stock, not only through a fund, gets
 a pastel light-purple row — quiet enough that the numbers still lead, distinct enough to find the single-stock positions at
