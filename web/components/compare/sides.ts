@@ -7,9 +7,10 @@
  * numbers rather than by clicking.
  */
 
+import { fundEntries, fundWeights } from "@/lib/fragment";
 import { equalise } from "@/lib/portfolio-weights";
 import { FULL_ALLOCATION_BP } from "@/lib/types";
-import type { FundWeight, PortfolioEntry } from "@/lib/types";
+import type { FundWeight } from "@/lib/types";
 
 /**
  * A typed percentage as basis points: `"12.5"` → `1250`, `""` → `null`.
@@ -44,15 +45,7 @@ export function percentToBp(input: string): number | null {
  */
 export function splitEvenly(funds: readonly FundWeight[]): FundWeight[] {
   if (funds.length === 0) return [];
-  const entries: PortfolioEntry[] = funds.map((fund) => ({
-    kind: "fund",
-    key: fund.ticker,
-    amount: fund.weight_bp,
-  }));
-  return equalise(entries).map((entry) => ({
-    ticker: entry.key,
-    weight_bp: entry.amount,
-  }));
+  return fundWeights({ mode: "bp", entries: equalise(fundEntries(funds)) });
 }
 
 /**
@@ -93,10 +86,7 @@ export function scaleToWhole(funds: readonly FundWeight[]): FundWeight[] {
     amounts[target.index] = (amounts[target.index] ?? 0) + 1;
   }
 
-  return funds.map((fund, index) => ({
-    ticker: fund.ticker,
-    weight_bp: amounts[index] ?? 0,
-  }));
+  return funds.map((fund, index) => ({ ...fund, weight_bp: amounts[index] ?? 0 }));
 }
 
 /** Whether the side is already the even split `splitEvenly` would produce. */

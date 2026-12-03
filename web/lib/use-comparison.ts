@@ -42,7 +42,8 @@ export interface Comparison {
   problem: string | null;
   totalBp: Record<Side, number>;
   balanced: Record<Side, boolean>;
-  add: (side: Side, ticker: string) => void;
+  /** `cls` is the share class typed, when it is not the published ticker itself. */
+  add: (side: Side, ticker: string, cls?: string) => void;
   remove: (side: Side, ticker: string) => void;
   setWeightBp: (side: Side, ticker: string, weightBp: number) => void;
   equalise: (side: Side) => void;
@@ -58,14 +59,15 @@ export function useComparison(): Comparison {
   }, []);
 
   const add = useCallback(
-    (side: Side, ticker: string) => {
+    (side: Side, ticker: string, cls?: string) => {
       const upper = ticker.trim().toUpperCase();
       if (!upper) return;
       const { a, b } = snapshot;
       const target = side === "a" ? a : b;
       if (target.length >= MAX_HOLDINGS) return;
       if (target.some((entry) => entry.ticker === upper)) return;
-      const entry = { ticker: upper, weight_bp: 0 };
+      const entry: FundWeight = { ticker: upper, weight_bp: 0 };
+      if (cls !== undefined && cls !== upper) entry.cls = cls;
       const next = [...target, entry];
       // A side that is empty except for this fund is a single-fund portfolio: give it
       // the whole allocation rather than leaving it at zero, which would read as

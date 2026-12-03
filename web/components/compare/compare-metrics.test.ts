@@ -542,3 +542,142 @@ describe("computeBlend", () => {
     ]);
   });
 });
+
+describe("share classes on a comparison", () => {
+  const row = (fee: number) => ({
+    class_id: null,
+    total: fee,
+    net: fee,
+    waiver: null,
+    basis: "stated-net" as const,
+    prospectus_date: "2026-04-01",
+    filed_at: "2026-04-01",
+    form: "497K",
+    source_url: "https://www.sec.gov/",
+  });
+  const classed = (document: FundDocument, fees: Record<string, number>) => ({
+    ...document,
+    fees: {
+      classes: Object.fromEntries(
+        Object.entries(fees).map(([ticker, fee]) => [ticker, row(fee)]),
+      ),
+    },
+  });
+  // One fund, three classes: itself 0.03%, XAD 0.04%, XINV 0.14%. YYY is 0.50%.
+  const XC = classed(X, { XXX: 0.0003, XAD: 0.0004, XINV: 0.0014 });
+  const YC = classed(Y, { YYY: 0.005 });
+  const as = (ticker: string, bp: number, cls?: string): FundWeight =>
+    cls ? { ticker, weight_bp: bp, cls } : { ticker, weight_bp: bp };
+  const linked = (href: string) => {
+    const decoded = decodePortfolio(href.slice(1));
+    return decoded.ok
+      ? decoded.portfolio.entries.map((entry) => [entry.key, entry.amount, entry.cls])
+      : null;
+  };
+  const mixes = () =>
+    compare(
+      [XC],
+      [XC, YC],
+      [as("XXX", 10_000, "XAD")],
+      [as("XXX", 5_000, "XINV"), as("YYY", 5_000)],
+    );
+
+  it("reads each side's fee from the class entered on that side", () => {
+    const { profile } = mixes();
+    expect(profile.a.fee?.average).toBeCloseTo(0.0004, 12);
+    // .5 × 0.14% + .5 × 0.50% = 0.32%.
+    expect(profile.b.fee?.average).toBeCloseTo(0.0032, 12);
+    expect(profile.feeDelta).toBeCloseTo(-0.0028, 12);
+  });
+
+  it("never lends a typed class a sibling's fee", () => {
+    const { profile } = compare([XC], [YC], [as("XXX", 10_000, "NOFEE")], whole("YYY"));
+    expect(profile.a.fee?.average).toBeNull();
+    expect(profile.a.fee?.knownPct).toBe(0);
+  });
+
+  it("weighs both classes of one fund in the blend's fee", () => {
+    const { blend } = mixes();
+    // XAD .5, XINV .25, YYY .25: .5 × .04 + .25 × .14 + .25 × .50 = 0.18%.
+    expect(blend(50).fee?.average).toBeCloseTo(0.0018, 12);
+    expect(blend(50).fee?.knownPct).toBe(100);
+    // Both classes are one fund.
+    expect(blend(50).fee?.funds).toBe(2);
+    // XAD .2, XINV .4, YYY .4: .2 × .04 + .4 × .14 + .4 × .50 = 0.264%.
+    expect(blend(20).fee?.average).toBeCloseTo(0.00264, 12);
+  });
+
+  it("keeps the class holding more of the blend in the X-Ray link, and says so", () => {
+    const { blend } = mixes();
+    // At 50: XAD holds 50 of the blend, XINV 25.
+    expect(linked(blend(50).xrayHref)).toEqual([
+      ["XXX", 7_500, "XAD"],
+      ["YYY", 2_500, undefined],
+    ]);
+    expect(blend(50).xrayClassNote).toBe(
+      "A portfolio link holds one class per fund. In this one, XAD (the larger share of this blend) also stands for the money in XINV, so the X-Ray’s fee can differ from the blended fee here.",
+    );
+    // At 20: XAD holds 20, XINV 40.
+    expect(linked(blend(20).xrayHref)).toEqual([
+      ["XXX", 6_000, "XINV"],
+      ["YYY", 4_000, undefined],
+    ]);
+    expect(blend(20).xrayClassNote).toContain(
+      "XINV (the larger share of this blend) also stands for the money in XAD",
+    );
+  });
+
+  it("gives a tie to Mix A's class, exactly, not by float rounding", () => {
+    // At 70: XAD is .7 × 30% = 21% and XINV .3 × 70% = 21%. In floating point the second
+    // comes out a hair larger, which must not decide it.
+    const { blend } = compare(
+      [XC, YC],
+      [XC, YC],
+      [as("XXX", 3_000, "XAD"), as("YYY", 7_000)],
+      [as("XXX", 7_000, "XINV"), as("YYY", 3_000)],
+    );
+    expect(linked(blend(70).xrayHref)?.[0]).toEqual(["XXX", 4_200, "XAD"]);
+    expect(blend(70).xrayClassNote).toContain(
+      "XAD (Mix A’s class, at equal shares) also stands for the money in XINV",
+    );
+  });
+
+  it("counts the published ticker as a class of its own", () => {
+    const { blend } = compare([XC], [XC], whole("XXX"), [as("XXX", 10_000, "XINV")]);
+    expect(linked(blend(75).xrayHref)).toEqual([["XXX", 10_000, undefined]]);
+    expect(blend(75).xrayHref.startsWith("/#v3.")).toBe(true);
+    expect(blend(75).xrayClassNote).toContain(
+      "XXX (the larger share of this blend) also stands for the money in XINV",
+    );
+    expect(linked(blend(25).xrayHref)).toEqual([["XXX", 10_000, "XINV"]]);
+    // .25 × 0.03% + .75 × 0.14% = 0.1125%.
+    expect(blend(25).fee?.average).toBeCloseTo(0.001125, 12);
+  });
+
+  it("says nothing when the link can keep every class", () => {
+    const same = compare(
+      [XC],
+      [XC],
+      [as("XXX", 10_000, "XAD")],
+      [as("XXX", 10_000, "XAD")],
+    );
+    expect(same.blend(50).xrayClassNote).toBeNull();
+    expect(linked(same.blend(50).xrayHref)).toEqual([["XXX", 10_000, "XAD"]]);
+    // All of one mix leaves the other's class out of the blend altogether.
+    expect(mixes().blend(100).xrayClassNote).toBeNull();
+    expect(mixes().blend(0).xrayClassNote).toBeNull();
+  });
+
+  it("does not mention a fee when no document states one", () => {
+    const { blend } = compare(
+      [X],
+      [X],
+      [as("XXX", 10_000, "XAD")],
+      [as("XXX", 10_000, "XINV")],
+    );
+    expect(blend(60).fee).toBeNull();
+    expect(blend(60).xrayClassNote).toBe(
+      "A portfolio link holds one class per fund. In this one, XAD (the larger share of this blend) also stands for the money in XINV.",
+    );
+  });
+});

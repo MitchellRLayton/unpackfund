@@ -48,7 +48,8 @@ export function AddFundForm({
   catalogue: Catalogue | null;
   catalogueState: LoadState<Catalogue>;
   full: boolean;
-  onAdd: (ticker: string) => void;
+  /** `cls` is the share class typed, when it is not the published ticker itself. */
+  onAdd: (ticker: string, cls?: string) => void;
   onNeedNames: () => void;
 }) {
   const inputId = useId();
@@ -72,12 +73,12 @@ export function AddFundForm({
   const activeIndex = hits.length > 0 ? Math.min(active, hits.length - 1) : -1;
   const activeHit = activeIndex >= 0 ? hits[activeIndex] : null;
 
-  function choose(ticker: string, note?: string) {
+  function choose(ticker: string, note?: string, cls?: string) {
     setQuery("");
     setOpen(false);
     setActive(0);
     setMessage(note ? { tone: "hint", text: note } : null);
-    onAdd(ticker);
+    onAdd(ticker, cls);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -96,7 +97,6 @@ export function AddFundForm({
         release,
         allowSecurities: false,
         allowCash: false,
-        keepsClass: false,
         where: label,
       },
       present,
@@ -106,7 +106,7 @@ export function AddFundForm({
       const note =
         decision.body ??
         (decision.resolved ? `${decision.label} — ${decision.resolved}` : undefined);
-      choose(decision.key, note);
+      choose(decision.key, note, decision.cls);
       return;
     }
     setMessage({

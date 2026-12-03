@@ -403,3 +403,25 @@ describe("sortStacked", () => {
     expect(ids("company", "descending")).toEqual(["z", "m", "b", "a"]);
   });
 });
+
+describe("the pair link keeps each fund's share class", () => {
+  const read = (href: string) => decodeComparison(href.slice(href.indexOf("#")));
+
+  it("carries the class each fund was entered as", () => {
+    const [pair] = decoratePairs({
+      rows: [{ a: "AAA", b: "BBB", numbers: { overlap: 0.5 } }],
+      fundWeights: { AAA: 0.5, BBB: 0.5 },
+      markets: new Map(),
+      entries: [
+        { kind: "fund", key: "AAA", amount: 5000, cls: "AAAIX" },
+        { kind: "fund", key: "BBB", amount: 5000 },
+      ],
+      fundByTicker: new Map<string, FundDocument>(),
+    });
+    const decoded = read(pair?.compareHref ?? "");
+    expect(decoded.ok && decoded.a).toEqual([
+      { ticker: "AAA", weight_bp: 10_000, cls: "AAAIX" },
+    ]);
+    expect(decoded.ok && decoded.b).toEqual([{ ticker: "BBB", weight_bp: 10_000 }]);
+  });
+});

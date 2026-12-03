@@ -199,16 +199,19 @@ describe("resolveEntry", () => {
     });
   });
 
-  it("does not promise to keep a class on a page that drops it", async () => {
+  it("keeps the class on a funds-only page too, and says the row keeps the first", async () => {
+    // Compare since 2026-12-03: it keeps the class, so it makes the builder's promise.
     lookup.resolveAlias.mockResolvedValue("VOO");
-    const page = { ...ctx, keepsClass: false };
+    const page = { ...ctx, allowSecurities: false, allowCash: false };
     await expect(resolveEntry("VFIAX", page)).resolves.toMatchObject({
       ok: true,
-      body: "VFIAX is a share class of VOO, so the holdings are the same. The fee shown is the one stated for VOO; VFIAX can charge a different one.",
+      key: "VOO",
+      cls: "VFIAX",
+      body: "VFIAX is a share class of VOO, so the holdings are the same.",
     });
     await expect(resolveEntry("VFINX", page, ["VOO"])).resolves.toMatchObject({
       ok: false,
-      body: "One row per fund. A comparison does not keep a share class, so the fee shown is the one stated for VOO.",
+      body: "One row per fund: the row keeps the class it was entered as. Set its amount instead of adding it twice.",
     });
   });
 

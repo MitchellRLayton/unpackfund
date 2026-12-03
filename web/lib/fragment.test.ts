@@ -481,3 +481,88 @@ describe("v4: the share class the visitor typed (T-0052 phase 3)", () => {
     expect(encodePortfolio(portfolio(many)).length).toBeLessThan(MAX_FRAGMENT_CHARS / 4);
   });
 });
+
+describe("v5: the share class on a comparison", () => {
+  // Written out by hand and encoded outside this codec, so the bytes are pinned.
+  const url = (version: string, payload: unknown) =>
+    `${version}.${encodeBase64Url(JSON.stringify(payload))}`;
+  const classA = [{ ticker: "VOO", weight_bp: 10_000, cls: "VFIAX" }];
+  const classB = [
+    { ticker: "VOO", weight_bp: 6_000, cls: "VFINX" },
+    { ticker: "VTI", weight_bp: 4_000 },
+  ];
+
+  it("writes v2, byte for byte, when no fund has a class", () => {
+    expect(
+      encodeComparison(
+        [{ ticker: "VTI", weight_bp: 10_000 }],
+        [{ ticker: "VT", weight_bp: 10_000 }],
+      ),
+    ).toBe(url("v2", { a: [["VTI", 10000]], b: [["VT", 10000]] }));
+    expect(encodeComparison([{ ticker: "VTI", weight_bp: 10_000 }], [])).toBe(
+      url("v1", [["VTI", 10000]]),
+    );
+  });
+
+  it("writes v5 when a fund on either side has one, and reads both sides back", () => {
+    const hash = encodeComparison(classA, classB);
+    expect(hash).toBe(
+      url("v5", {
+        a: [["VOO", 10000, "VFIAX"]],
+        b: [
+          ["VOO", 6000, "VFINX"],
+          ["VTI", 4000],
+        ],
+      }),
+    );
+    const decoded = decodeComparison(`#${hash}`);
+    expect(decoded.ok && decoded.a).toEqual(classA);
+    expect(decoded.ok && decoded.b).toEqual(classB);
+    // A comparison opened on the ledger is side A, class and all.
+    expect(decoded.ok && decoded.portfolio.entries).toEqual([
+      { kind: "fund", key: "VOO", amount: 10_000, cls: "VFIAX" },
+    ]);
+  });
+
+  it("keeps a class on a comparison with only a second side", () => {
+    const decoded = decodeComparison(`#${encodeComparison([], classA)}`);
+    expect(decoded.ok && decoded.a).toEqual([]);
+    expect(decoded.ok && decoded.b).toEqual(classA);
+  });
+
+  it("writes a one-sided comparison with a class as a v4 portfolio", () => {
+    const hash = encodeComparison(classA, []);
+    expect(hash).toBe(url("v4", ["bp", [["f", "VOO", 10000, "VFIAX"]]]));
+    const decoded = decodeComparison(`#${hash}`);
+    expect(decoded.ok && decoded.a).toEqual(classA);
+  });
+
+  it("projects a dollar portfolio onto the comparison with its classes", () => {
+    // $750 of VOO (as VFIAX) and $250 of VTI are 75% and 25%.
+    expect(
+      fundWeights({
+        mode: "usd",
+        entries: [
+          { kind: "fund", key: "VOO", amount: 75_000, cls: "VFIAX" },
+          { kind: "fund", key: "VTI", amount: 25_000 },
+        ],
+      }),
+    ).toEqual([
+      { ticker: "VOO", weight_bp: 7_500, cls: "VFIAX" },
+      { ticker: "VTI", weight_bp: 2_500 },
+    ]);
+  });
+
+  it.each([
+    ["a third element under v2", "v2", ["VOO", 10000, "VFIAX"]],
+    ["a class equal to the fund", "v5", ["VOO", 10000, "VOO"]],
+    ["a class that is not a ticker", "v5", ["VOO", 10000, "vf iax"]],
+    ["a class that is not text", "v5", ["VOO", 10000, 7]],
+    ["a fourth element", "v5", ["VOO", 10000, "VFIAX", 1]],
+  ])("refuses %s rather than half-reading it", (_what, version, row) => {
+    expect(decodeComparison(`#${url(version, { a: [row], b: [] })}`)).toEqual({
+      ok: false,
+      reason: "invalid-entry",
+    });
+  });
+});

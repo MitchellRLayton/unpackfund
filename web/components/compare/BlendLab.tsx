@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import type { ReactNode } from "react";
 
 import { MARKET_BUCKETS } from "@/components/lenses/lens-math";
@@ -126,6 +127,7 @@ export function BlendLab({
   const { a, b } = profile;
   const split = `${blend.alphaPct}/${blend.betaPct}`;
   const fee = feeStat(blend);
+  const classNoteId = useId();
   const { core, broad } = blend.effective;
 
   return (
@@ -141,12 +143,21 @@ export function BlendLab({
         </div>
         {/* A document load, not a client transition: the workspace reads the fragment
             when the page loads, and a pushed history entry would not make it re-read. */}
-        <a href={blend.xrayHref} className="btn btn--sm">
+        <a
+          href={blend.xrayHref}
+          className="btn btn--sm"
+          aria-describedby={blend.xrayClassNote ? classNoteId : undefined}
+        >
           Open {split} blend in X-Ray →
         </a>
       </div>
 
       <div className="panel__body stack">
+        {blend.xrayClassNote ? (
+          <p id={classNoteId} className="small muted">
+            {blend.xrayClassNote}
+          </p>
+        ) : null}
         <div className={styles.blendControls}>
           <div className="row" role="group" aria-label="Blend presets">
             {PRESETS.map((pct) => (
