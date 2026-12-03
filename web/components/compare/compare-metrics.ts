@@ -1047,7 +1047,7 @@ function oneClassPerFund(
 }
 
 /** The sentence beside the blend's X-Ray link when it could not keep every class. */
-function classNote(merged: readonly MergedClass[], hasFee: boolean): string | null {
+function classNote(merged: readonly MergedClass[], showsFee: boolean): string | null {
   if (merged.length === 0) return null;
   const each = merged
     .map(({ kept, dropped, tie }) => {
@@ -1057,7 +1057,7 @@ function classNote(merged: readonly MergedClass[], hasFee: boolean): string | nu
       return `${kept} (${why}) also stands for the money in ${dropped}`;
     })
     .join("; ");
-  const consequence = hasFee
+  const consequence = showsFee
     ? ", so the X-Ray’s fee can differ from the blended fee here"
     : "";
   return `A portfolio link holds one class per fund. In this one, ${each}${consequence}.`;
@@ -1182,7 +1182,7 @@ export function computeBlend(input: {
     overlapWithB,
     footprint: profile.footprint ? blendFootprint(profile.footprint, alpha, beta) : null,
     xrayHref: `/#${encodePortfolio({ mode: "bp", entries: fundEntries(link) })}`,
-    xrayClassNote: classNote(linked, fee !== null),
+    xrayClassNote: classNote(linked, typeof fee?.average === "number"),
   };
 }
 

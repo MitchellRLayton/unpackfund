@@ -668,6 +668,17 @@ describe("share classes on a comparison", () => {
     expect(mixes().blend(0).xrayClassNote).toBeNull();
   });
 
+  it("does not mention a fee when the blended fee is withheld", () => {
+    const none = fund("NONE", X.holdings);
+    const fifth = (cls: string) => [as("XXX", 2000, cls), as("NONE", 8000)];
+    const { blend } = compare([XC, none], [XC, none], fifth("XAD"), fifth("XINV"));
+    // Only XXX's fifth of the money states a fee, so the blend withholds it.
+    expect(blend(60).fee?.average).toBeNull();
+    expect(blend(60).xrayClassNote).toBe(
+      "A portfolio link holds one class per fund. In this one, XAD (the larger share of this blend) also stands for the money in XINV.",
+    );
+  });
+
   it("does not mention a fee when no document states one", () => {
     const { blend } = compare(
       [X],
