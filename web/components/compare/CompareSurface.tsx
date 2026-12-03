@@ -426,8 +426,10 @@ export function CompareSurface() {
               release={release}
               catalogue={catalogueState.status === "ready" ? catalogueState.data : null}
               catalogueState={catalogueState}
+              tickersState={tickers}
               onNeedNames={() => setNamesWanted(true)}
               onAdd={(ticker, cls) => comparison.add("a", ticker, cls)}
+              onPaste={(additions) => comparison.append("a", additions)}
               onRemove={(ticker) => comparison.remove("a", ticker)}
               onWeight={(ticker, weightBp) =>
                 comparison.setWeightBp("a", ticker, weightBp)
@@ -449,8 +451,10 @@ export function CompareSurface() {
               release={release}
               catalogue={catalogueState.status === "ready" ? catalogueState.data : null}
               catalogueState={catalogueState}
+              tickersState={tickers}
               onNeedNames={() => setNamesWanted(true)}
               onAdd={(ticker, cls) => comparison.add("b", ticker, cls)}
+              onPaste={(additions) => comparison.append("b", additions)}
               onRemove={(ticker) => comparison.remove("b", ticker)}
               onWeight={(ticker, weightBp) =>
                 comparison.setWeightBp("b", ticker, weightBp)
