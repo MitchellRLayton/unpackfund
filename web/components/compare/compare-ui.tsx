@@ -5,10 +5,11 @@
 
 import type { CountryTier } from "@/lib/country-tier";
 import type { DiversificationBand } from "@/lib/effective-holdings-view";
-import { deltaInkClass, formatSignedDelta, isPpZero } from "@/lib/format";
+import { deltaInkClass, formatPct1, formatSignedDelta, isPpZero } from "@/lib/format";
 import type { SizeBand } from "@/lib/types";
 
 import styles from "./compare.module.css";
+import type { Linked } from "./linked";
 
 export const TIER_SEGMENT: Record<CountryTier, string> = {
   US: "bar__seg--us",
@@ -16,48 +17,69 @@ export const TIER_SEGMENT: Record<CountryTier, string> = {
   EM: "bar__seg--em",
 };
 
+/**
+ * Company size on `/compare` is one blue at five strengths, the largest companies darkest
+ * (D-0032, an exception to one hue per category recorded in `web/DESIGN.md`).
+ */
 export const BAND_SEGMENT: Record<SizeBand, string> = {
-  giant: "bar__seg--band-giant",
-  large: "bar__seg--band-large",
-  mid: "bar__seg--band-mid",
-  small: "bar__seg--band-small",
-  micro: "bar__seg--band-micro",
+  giant: styles.rampGiant ?? "",
+  large: styles.rampLarge ?? "",
+  mid: styles.rampMid ?? "",
+  small: styles.rampSmall ?? "",
+  micro: styles.rampMicro ?? "",
 };
 
 /** Unplaced weight above this is money worth a line; below it, float noise. */
 export const NEGLIGIBLE = 0.00005;
 
-export interface BarSegment {
-  key: string;
+export interface BarSegment<K extends string = string> {
+  key: K;
   weight: number;
-  /** A `bar__seg--*` modifier, or `color` for a segment with no class of its own. */
+  /** A segment class, or `color` for a segment with no class of its own. */
   className?: string;
   color?: string;
 }
 
 /**
  * One stacked bar. `total` is the weight the full width stands for, and `description`
- * reads every figure aloud, so colour is never the only carrier.
+ * reads every figure aloud, so colour is never the only carrier. With `link`, pointing at
+ * a segment lights its key everywhere the panel shows it.
  */
-export function StackedBar({
+export function StackedBar<K extends string>({
   description,
   segments,
   total = 1,
+  link,
 }: {
   description: string;
-  segments: readonly BarSegment[];
+  segments: ReadonlyArray<BarSegment<K>>;
   total?: number;
+  link?: Linked<K>;
 }) {
+  // A linked bar draws only what has weight, so no empty segment leaves a hairline.
+  const drawn = link ? segments.filter((segment) => segment.weight > 0) : segments;
   return (
-    <div className="bar bar--tall" role="img" aria-label={description}>
-      {segments.map((segment) => (
+    <div
+      className={link ? `bar bar--tall ${styles.linkedBar}` : "bar bar--tall"}
+      role="img"
+      aria-label={description}
+    >
+      {drawn.map((segment) => (
         <span
           key={segment.key}
-          className={segment.className ? `bar__seg ${segment.className}` : "bar__seg"}
+          className={["bar__seg", segment.className, link ? styles.linkedSeg : null]
+            .filter(Boolean)
+            .join(" ")}
           style={{
             width: `${total > 0 ? (Math.max(0, segment.weight) / total) * 100 : 0}%`,
             background: segment.color,
           }}
+          data-key={link ? segment.key : undefined}
+          data-lit={link && link.active === segment.key ? true : undefined}
+          data-dim={link && link.active && link.active !== segment.key ? true : undefined}
+          onMouseEnter={link ? () => link.point(segment.key) : undefined}
+          onMouseLeave={link ? () => link.point(null) : undefined}
+          onClick={link ? () => link.pin(segment.key) : undefined}
         />
       ))}
     </div>
@@ -65,35 +87,43 @@ export function StackedBar({
 }
 
 /** A named bar in a column of bars that share one scale. */
-export function BarRow({
+export function BarRow<K extends string>({
   label,
   description,
   segments,
   total,
+  link,
 }: {
   label: string;
   description: string;
-  segments: readonly BarSegment[];
+  segments: ReadonlyArray<BarSegment<K>>;
   total?: number;
+  link?: Linked<K>;
 }) {
   return (
     <div className={styles.barRow}>
       <span className={styles.barLabel} title={label}>
         {label}
       </span>
-      <StackedBar description={description} segments={segments} total={total} />
+      <StackedBar
+        description={description}
+        segments={segments}
+        total={total}
+        link={link}
+      />
     </div>
   );
 }
 
-export function ScaleRow() {
+export function ScaleRow({ max = 1 }: { max?: number }) {
+  const scaled = max > 1 + NEGLIGIBLE;
   return (
     <div className={styles.scaleRow} aria-hidden="true">
       <span />
       <div className={styles.barScale}>
         <span>0%</span>
-        <span>50%</span>
-        <span>100%</span>
+        <span>{scaled ? formatPct1(max / 2) : "50%"}</span>
+        <span>{scaled ? formatPct1(max) : "100%"}</span>
       </div>
     </div>
   );

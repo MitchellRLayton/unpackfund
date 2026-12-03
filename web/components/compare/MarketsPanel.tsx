@@ -3,9 +3,10 @@
 import { InfoTip } from "@/components/feedback/InfoTip";
 import { MARKET_LONG, PROVIDER_SHORT } from "@/components/lenses/lens-math";
 import { TableScroll } from "@/components/TableScroll";
+import type { MarketBucket } from "@/components/lenses/lens-math";
 import { flagEmoji } from "@/lib/country-flag";
 import { PROVIDERS, TIER_AS_OF, type Provider } from "@/lib/country-tier";
-import { formatDateLong, formatShare } from "@/lib/format";
+import { formatDateLong, formatShare, formatSignedDelta } from "@/lib/format";
 
 import styles from "./compare.module.css";
 import type { CompareProfile, MixFacts } from "./compare-metrics";
@@ -18,8 +19,13 @@ import {
   Swatch,
   TIER_SEGMENT,
 } from "./compare-ui";
+import { LinkedLegend, linkedRow, Readout, useLinked, type Linked } from "./linked";
+import { SortHead, useColumnSort } from "./SortHead";
 
-function MarketBar({ mix }: { mix: MixFacts }) {
+type MarketColumn = "bucket" | "a" | "b" | "delta";
+type CountryColumn = "code" | "a" | "b" | "delta";
+
+function MarketBar({ mix, link }: { mix: MixFacts; link: Linked<MarketBucket> }) {
   const tiers = mix.split?.tiers ?? [];
   return (
     <BarRow
@@ -33,6 +39,7 @@ function MarketBar({ mix }: { mix: MixFacts }) {
         className: TIER_SEGMENT[tier.bucket],
       }))}
       total={mix.markets?.placed ?? 0}
+      link={link}
     />
   );
 }
@@ -52,9 +59,25 @@ export function MarketsPanel({
   provider: Provider;
   onProvider: (next: Provider) => void;
 }) {
+  const link = useLinked<MarketBucket>();
+  const marketSort = useColumnSort<MarketColumn>();
+  const countrySort = useColumnSort<CountryColumn>();
   const { a, b, marketRows, countryShifts } = profile;
   if (!a.markets || !b.markets) return null;
   const unplaced = a.markets.unplaced > NEGLIGIBLE || b.markets.unplaced > NEGLIGIBLE;
+  const lit = marketRows.find((row) => row.bucket === link.active) ?? null;
+  const markets = marketSort.order(marketRows, {
+    bucket: (x, y) => marketRows.indexOf(x) - marketRows.indexOf(y),
+    a: (x, y) => x.weightA - y.weightA,
+    b: (x, y) => x.weightB - y.weightB,
+    delta: (x, y) => x.delta - y.delta,
+  });
+  const countries = countrySort.order(countryShifts, {
+    code: (x, y) => x.code.localeCompare(y.code),
+    a: (x, y) => x.weightA - y.weightA,
+    b: (x, y) => x.weightB - y.weightB,
+    delta: (x, y) => x.delta - y.delta,
+  });
 
   return (
     <section className="panel" aria-labelledby="compare-markets-title">
@@ -88,20 +111,27 @@ export function MarketsPanel({
 
       <div className="panel__body stack">
         <div className={styles.bars}>
-          <MarketBar mix={a} />
-          <MarketBar mix={b} />
+          <MarketBar mix={a} link={link} />
+          <MarketBar mix={b} link={link} />
           <ScaleRow />
         </div>
 
-        <div className="legend">
-          {marketRows.map((row) => (
-            <span key={row.bucket} className="legend__item">
-              <Swatch className={TIER_SEGMENT[row.bucket]} />
-              {row.bucket}
-              <InfoTip label={row.bucket}>{row.label}</InfoTip>
-            </span>
-          ))}
-        </div>
+        <LinkedLegend
+          label="Markets"
+          items={marketRows.map((row) => ({
+            key: row.bucket,
+            label: row.bucket,
+            swatch: TIER_SEGMENT[row.bucket],
+            tip: <InfoTip label={row.bucket}>{row.label}</InfoTip>,
+          }))}
+          link={link}
+        />
+
+        <Readout>
+          {lit
+            ? `${lit.label}: ${a.label} ${formatShare(lit.weightA)} · ${b.label} ${formatShare(lit.weightB)} · difference ${formatSignedDelta(lit.delta)}`
+            : "Select a market to light it in both bars and in the table."}
+        </Readout>
 
         {unplaced ? (
           <p className="small muted">
@@ -119,25 +149,31 @@ export function MarketsPanel({
             </caption>
             <thead>
               <tr>
-                <th scope="col">Market</th>
-                <th scope="col" className="num">
-                  {a.label}
-                </th>
-                <th scope="col" className="num">
-                  {b.label}
-                </th>
-                <th scope="col" className="num">
-                  Diff
-                  <InfoTip label="Difference" inline>
-                    {`${a.label} minus ${b.label}`}
-                  </InfoTip>
-                </th>
+                <SortHead label="Market" column="bucket" sort={marketSort} />
+                <SortHead label={a.label} column="a" sort={marketSort} numeric />
+                <SortHead label={b.label} column="b" sort={marketSort} numeric />
+                <SortHead
+                  label="Diff"
+                  column="delta"
+                  sort={marketSort}
+                  numeric
+                  tip={
+                    <InfoTip label="Difference" inline>
+                      {`${a.label} minus ${b.label}`}
+                    </InfoTip>
+                  }
+                />
               </tr>
             </thead>
             <tbody>
-              {marketRows.map((row) => (
-                <tr key={row.bucket}>
-                  <th scope="row">{row.bucket}</th>
+              {markets.map((row) => (
+                <tr key={row.bucket} {...linkedRow(link, row.bucket)}>
+                  <th scope="row">
+                    <span className={styles.rowKey}>
+                      <Swatch className={TIER_SEGMENT[row.bucket]} />
+                      {row.bucket}
+                    </span>
+                  </th>
                   <td className="num">{formatShare(row.weightA)}</td>
                   <td className="num">{formatShare(row.weightB)}</td>
                   <DeltaCell a={row.weightA} b={row.weightB} />
@@ -167,20 +203,19 @@ export function MarketsPanel({
                   </caption>
                   <thead>
                     <tr>
-                      <th scope="col">Country</th>
-                      <th scope="col" className="num">
-                        {a.label}
-                      </th>
-                      <th scope="col" className="num">
-                        {b.label}
-                      </th>
-                      <th scope="col" className="num">
-                        Diff (A − B)
-                      </th>
+                      <SortHead label="Country" column="code" sort={countrySort} />
+                      <SortHead label={a.label} column="a" sort={countrySort} numeric />
+                      <SortHead label={b.label} column="b" sort={countrySort} numeric />
+                      <SortHead
+                        label="Diff (A − B)"
+                        column="delta"
+                        sort={countrySort}
+                        numeric
+                      />
                     </tr>
                   </thead>
                   <tbody>
-                    {countryShifts.map((row) => (
+                    {countries.map((row) => (
                       <tr key={row.code} data-tier={row.tier}>
                         <th scope="row">
                           <span className="country-tag">

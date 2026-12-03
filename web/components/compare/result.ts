@@ -229,13 +229,16 @@ export function sharedRows(rows: readonly OverlapRow[]): OverlapRow[] {
   );
 }
 
-/** The companies only one mix holds, largest weight on that side first. */
+/**
+ * The companies held long on only one side, largest weight on that side first.
+ * Keeps `weight <= 0` (absent or net short) aligned with `sharedRows` and `overlapParts`.
+ */
 export function onlyRows(rows: readonly OverlapRow[], side: Side): OverlapRow[] {
   return rows
     .filter((row) =>
       side === "a"
-        ? row.weightA > 0 && row.weightB === 0
-        : row.weightB > 0 && row.weightA === 0,
+        ? row.weightA > 0 && row.weightB <= 0
+        : row.weightB > 0 && row.weightA <= 0,
     )
     .sort((x, y) => {
       const byWeight = side === "a" ? y.weightA - x.weightA : y.weightB - x.weightB;

@@ -2,8 +2,9 @@
 
 import { InfoTip } from "@/components/feedback/InfoTip";
 import { TableScroll } from "@/components/TableScroll";
-import { formatPct1, formatShare } from "@/lib/format";
+import { formatPct1, formatShare, formatSignedDelta } from "@/lib/format";
 import type { SizeSplit } from "@/lib/size-split";
+import type { SizeBand } from "@/lib/types";
 
 import styles from "./compare.module.css";
 import type { CompareProfile, MixFacts } from "./compare-metrics";
@@ -15,15 +16,21 @@ import {
   ScaleRow,
   Swatch,
 } from "./compare-ui";
+import { LinkedLegend, linkedRow, Readout, useLinked, type Linked } from "./linked";
+import { SortHead, useColumnSort } from "./SortHead";
+
+type SizeColumn = "band" | "a" | "b" | "delta";
 
 function SizeBar({
   mix,
   split,
   labels,
+  link,
 }: {
   mix: MixFacts;
   split: SizeSplit;
   labels: CompareProfile["bandLabels"];
+  link: Linked<SizeBand>;
 }) {
   return (
     <BarRow
@@ -37,6 +44,7 @@ function SizeBar({
         className: BAND_SEGMENT[row.band],
       }))}
       total={split.placed}
+      link={link}
     />
   );
 }
@@ -50,9 +58,18 @@ function outside(split: SizeSplit): string {
 
 /** Each mix across the five regional size bands, on one scale. */
 export function SizePanel({ profile }: { profile: CompareProfile }) {
+  const link = useLinked<SizeBand>();
+  const sort = useColumnSort<SizeColumn>();
   const { a, b, sizeRows, bandLabels } = profile;
   if (!a.size || !b.size || (a.size.placed <= 0 && b.size.placed <= 0)) return null;
   const unplaced = a.size.unplaced > NEGLIGIBLE || b.size.unplaced > NEGLIGIBLE;
+  const lit = sizeRows.find((row) => row.band === link.active) ?? null;
+  const rows = sort.order(sizeRows, {
+    band: (x, y) => sizeRows.indexOf(x) - sizeRows.indexOf(y),
+    a: (x, y) => x.weightA - y.weightA,
+    b: (x, y) => x.weightB - y.weightB,
+    delta: (x, y) => x.delta - y.delta,
+  });
 
   return (
     <section className="panel" aria-labelledby="compare-size-title">
@@ -65,19 +82,26 @@ export function SizePanel({ profile }: { profile: CompareProfile }) {
 
       <div className="panel__body stack">
         <div className={styles.bars}>
-          <SizeBar mix={a} split={a.size} labels={bandLabels} />
-          <SizeBar mix={b} split={b.size} labels={bandLabels} />
+          <SizeBar mix={a} split={a.size} labels={bandLabels} link={link} />
+          <SizeBar mix={b} split={b.size} labels={bandLabels} link={link} />
           <ScaleRow />
         </div>
 
-        <div className="legend">
-          {sizeRows.map((row) => (
-            <span key={row.band} className="legend__item">
-              <Swatch className={BAND_SEGMENT[row.band]} />
-              {row.label}
-            </span>
-          ))}
-        </div>
+        <LinkedLegend
+          label="Company size bands"
+          items={sizeRows.map((row) => ({
+            key: row.band,
+            label: row.label,
+            swatch: BAND_SEGMENT[row.band],
+          }))}
+          link={link}
+        />
+
+        <Readout>
+          {lit
+            ? `${lit.label}: ${a.label} ${formatShare(lit.weightA)} · ${b.label} ${formatShare(lit.weightB)} · difference ${formatSignedDelta(lit.delta)}`
+            : "Select a band to light it in both bars and in the table."}
+        </Readout>
 
         {a.giantLarge !== null &&
         b.giantLarge !== null &&
@@ -106,25 +130,31 @@ export function SizePanel({ profile }: { profile: CompareProfile }) {
             </caption>
             <thead>
               <tr>
-                <th scope="col">Band</th>
-                <th scope="col" className="num">
-                  {a.label}
-                </th>
-                <th scope="col" className="num">
-                  {b.label}
-                </th>
-                <th scope="col" className="num">
-                  Diff
-                  <InfoTip label="Difference" inline>
-                    {`${a.label} minus ${b.label}`}
-                  </InfoTip>
-                </th>
+                <SortHead label="Band" column="band" sort={sort} />
+                <SortHead label={a.label} column="a" sort={sort} numeric />
+                <SortHead label={b.label} column="b" sort={sort} numeric />
+                <SortHead
+                  label="Diff"
+                  column="delta"
+                  sort={sort}
+                  numeric
+                  tip={
+                    <InfoTip label="Difference" inline>
+                      {`${a.label} minus ${b.label}`}
+                    </InfoTip>
+                  }
+                />
               </tr>
             </thead>
             <tbody>
-              {sizeRows.map((row) => (
-                <tr key={row.band}>
-                  <th scope="row">{row.label}</th>
+              {rows.map((row) => (
+                <tr key={row.band} {...linkedRow(link, row.band)}>
+                  <th scope="row">
+                    <span className={styles.rowKey}>
+                      <Swatch className={BAND_SEGMENT[row.band]} />
+                      {row.label}
+                    </span>
+                  </th>
                   <td className="num">{formatShare(row.weightA)}</td>
                   <td className="num">{formatShare(row.weightB)}</td>
                   <DeltaCell a={row.weightA} b={row.weightB} />

@@ -3,7 +3,7 @@
 import { useId } from "react";
 import type { ReactNode } from "react";
 
-import { MARKET_BUCKETS } from "@/components/lenses/lens-math";
+import { MARKET_BUCKETS, type MarketBucket } from "@/components/lenses/lens-math";
 import { effectiveWords } from "@/lib/effective-holdings-view";
 import {
   formatCount,
@@ -13,6 +13,7 @@ import {
   formatRatio,
   formatShare,
 } from "@/lib/format";
+import type { SizeBand } from "@/lib/types";
 
 import styles from "./compare.module.css";
 import type { BlendResult, CompareProfile } from "./compare-metrics";
@@ -24,6 +25,7 @@ import {
   StackedBar,
   TIER_SEGMENT,
 } from "./compare-ui";
+import { LinkedLegend, useLinked } from "./linked";
 
 const PRESETS = [100, 75, 50, 25, 0] as const;
 
@@ -59,6 +61,8 @@ function BlendedBars({
   blend: BlendResult;
   profile: CompareProfile;
 }) {
+  const marketLink = useLinked<MarketBucket>();
+  const sizeLink = useLinked<SizeBand>();
   const { markets, size } = blend;
   const marketText = markets
     ? MARKET_BUCKETS.map((tier) => `${tier} ${formatPct1(markets.byTier[tier])}`)
@@ -66,8 +70,6 @@ function BlendedBars({
   const sizeText = size
     ? size.rows.map((row) => `${profile.bandLabels[row.band]} ${formatPct1(row.weight)}`)
     : [];
-  const left = (unplaced: number) =>
-    unplaced > NEGLIGIBLE ? ` · Not in the bar ${formatPct1(unplaced)}` : "";
 
   return (
     <div className={styles.blendBars}>
@@ -82,11 +84,20 @@ function BlendedBars({
               className: TIER_SEGMENT[tier],
             }))}
             total={markets.placed}
+            link={marketLink}
           />
-          <p className="small muted">
-            {marketText.join(" · ")}
-            {left(markets.unplaced)}
-          </p>
+          <LinkedLegend
+            label="Blended markets"
+            items={MARKET_BUCKETS.map((tier) => ({
+              key: tier,
+              label: `${tier} ${formatPct1(markets.byTier[tier])}`,
+              swatch: TIER_SEGMENT[tier],
+            }))}
+            link={marketLink}
+          />
+          {markets.unplaced > NEGLIGIBLE ? (
+            <p className="small muted">Not in the bar {formatPct1(markets.unplaced)}</p>
+          ) : null}
         </div>
       ) : null}
       {size && size.placed > 0 ? (
@@ -100,11 +111,20 @@ function BlendedBars({
               className: BAND_SEGMENT[row.band],
             }))}
             total={size.placed}
+            link={sizeLink}
           />
-          <p className="small muted">
-            {sizeText.join(" · ")}
-            {left(size.unplaced)}
-          </p>
+          <LinkedLegend
+            label="Blended company size"
+            items={size.rows.map((row) => ({
+              key: row.band,
+              label: `${profile.bandLabels[row.band]} ${formatPct1(row.weight)}`,
+              swatch: BAND_SEGMENT[row.band],
+            }))}
+            link={sizeLink}
+          />
+          {size.unplaced > NEGLIGIBLE ? (
+            <p className="small muted">Not in the bar {formatPct1(size.unplaced)}</p>
+          ) : null}
         </div>
       ) : null}
     </div>
