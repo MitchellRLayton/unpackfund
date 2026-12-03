@@ -1,6 +1,14 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { withEffective } from "@/lib/testing/ledger";
 import type {
@@ -326,6 +334,27 @@ describe("the Overlap lens (operator's variant A plus the stacked table)", () =>
     const first = links[0]?.getAttribute("href") ?? "";
     expect(first).toMatch(/^\/compare\/?#v2\./);
     expect(links[0]?.textContent).toContain("AAA with BBB");
+  });
+
+  it("opens a pair as a document load, so /compare reads the new link", () => {
+    // A client-side route change writes history without a fragment event, and the
+    // fragment store would hand /compare the portfolio this page had already read.
+    const router = {
+      push: vi.fn(() => Promise.resolve(true)),
+      replace: vi.fn(() => Promise.resolve(true)),
+      prefetch: vi.fn(() => Promise.resolve()),
+      asPath: "/x/",
+    };
+    render(
+      <RouterContext.Provider value={router as never}>
+        <OverlapLens model={MODEL} />
+      </RouterContext.Provider>,
+    );
+    const link = screen.getAllByRole("link", { name: /^Compare →?\s*(AAA|BBB|CCC)/ })[0]!;
+    const click = createEvent.click(link, { button: 0 });
+    fireEvent(link, click);
+    expect(router.push).not.toHaveBeenCalled();
+    expect(click.defaultPrevented).toBe(false);
   });
 
   it("filters to Very high & high pairs", () => {
