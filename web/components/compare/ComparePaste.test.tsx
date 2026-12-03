@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -37,6 +38,11 @@ const h = vi.hoisted(() => ({
   securities: {} as Record<string, Row>,
   /** Share-class aliases the release resolves (`VFIAX` → `VOO`), per test. */
   aliases: {} as Record<string, string>,
+  /**
+   * A promise the alias lookup waits on, when a test needs the paste suspended
+   * mid-resolve. `null` means it answers at once, as it does in every other test here.
+   */
+  gate: null as Promise<void> | null,
 }));
 
 /** Three companies, shared between the funds so the overlap has a figure to print. */
@@ -148,7 +154,10 @@ vi.mock("@/lib/data", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/data")>()),
   // The three calls `resolveEntry` makes: the alias map, the securities shard, and the
   // "does this release publish stocks at all" flag. Everything else stays real.
-  resolveAlias: async (_release: unknown, ticker: string) => h.aliases[ticker] ?? null,
+  resolveAlias: async (_release: unknown, ticker: string) => {
+    if (h.gate) await h.gate;
+    return h.aliases[ticker] ?? null;
+  },
   loadSecurities: async () => new Map(Object.entries(h.securities)),
   publishesSecurities: () => true,
 }));
@@ -162,6 +171,7 @@ beforeEach(() => {
   h.catalog = ["VOO", "VTI", "VXUS", "BND"];
   h.securities = {};
   h.aliases = {};
+  h.gate = null;
 });
 
 /** The column for one side, so every query names the side it is about. */
@@ -433,7 +443,43 @@ describe("the guards around a paste", () => {
     expect(a[39]).toEqual({ ticker: "VOO", weight_bp: 5_000 });
   });
 
-  it("disables the box on a full side, with the reason beside it", () => {
+  it("reports the rows the store wrote, not the rows it resolved", async () => {
+    // The only way to make those two numbers differ is to change the side while a paste is
+    // suspended inside `resolveEntry`. The alias lookup is that suspension point, so the
+    // test holds it open, fills Mix A to 40 funds, and lets the paste finish: every line
+    // resolved, `append` wrote none, and the notice must say so and leave the text alone.
+    h.aliases = { VFIAX: "VOO" };
+    let open = () => {};
+    h.gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    render(<CompareSurface />);
+
+    fireEvent.change(textareaFor("Mix A"), { target: { value: "VFIAX 100%" } });
+    fireEvent.click(column("Mix A").getByRole("button", { name: "Add 1 fund" }));
+    // Mix A fills up underneath the paste, between resolution and the write.
+    act(() =>
+      writeComparison(
+        Array.from({ length: 40 }, (_, index) => ({
+          ticker: `Q${String(index).padStart(2, "0")}`,
+          weight_bp: 250,
+        })),
+        [],
+      ),
+    );
+    act(() => open());
+
+    await screen.findByText("Nothing from the paste could be added");
+    expect(
+      screen.getByText(/this side changed while the paste was resolving/),
+    ).toBeTruthy();
+    // Nothing was written, so the list is still in the box for a second attempt.
+    expect((textareaFor("Mix A") as HTMLTextAreaElement).value).toBe("VFIAX 100%");
+    expect(read()?.a).toHaveLength(40);
+    expect(read()?.a?.some((entry) => entry.ticker === "VOO")).toBe(false);
+  });
+
+  it("disables the box on a full side, and the add field says why once", () => {
     const full = Array.from({ length: 40 }, (_, index) => ({
       ticker: `Q${String(index).padStart(2, "0")}`,
       weight_bp: 250,

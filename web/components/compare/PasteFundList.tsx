@@ -38,9 +38,10 @@ interface Feedback {
  *
  * Nothing is written until every line has been resolved against the release, and then the
  * whole list goes in one `onPaste` write — a paste that half-fails adds the lines that
- * worked and names the ones that did not, rather than leaving a mix in a state nobody
- * chose. That is the rule `HoldingsPane.applyPaste` keeps, and the notice reports the
- * count `onPaste` actually wrote rather than the count it hoped to.
+ * resolved and names the ones the release refused, rather than leaving a mix in a state
+ * nobody chose. That is the rule `HoldingsPane.applyPaste` keeps, and the notice reports
+ * the count `onPaste` actually wrote rather than the count it hoped to: the store, not this
+ * component, is the one that knows whether a row still fits.
  *
  * Both columns mount at once, so the id that ties the box to its hint comes from `useId()`:
  * a hardcoded one would describe the second column's box with the first column's hint.
@@ -156,11 +157,12 @@ export function PasteFundList({
     setPasting(false);
 
     // The store is the writer, so it is the only thing that knows how many rows landed:
-    // `append` drops a fund the side gained while these lines were resolving, and the
-    // notice must say what happened rather than what was hoped for. The text stays in the
-    // box when nothing landed, so a typo can be corrected rather than retyped from memory.
+    // `append` drops a row the side gained while these lines were resolving, and the notice
+    // must say what happened rather than what was hoped for. The text stays in the box when
+    // nothing landed, so a typo can be corrected — or the paste retried — rather than
+    // retyped from memory.
     const written = additions.length > 0 ? onPaste(additions) : 0;
-    if (additions.length > 0) setPasteText("");
+    if (written > 0) setPasteText("");
     setFeedback({
       tone: problems.length > 0 ? "alert" : "quiet",
       title:
@@ -171,7 +173,10 @@ export function PasteFundList({
         problems.length > 0
           ? problems.join(" ")
           : written === 0
-            ? "Every fund on this list is already on this side."
+            ? // Every line resolved, so the only way the store wrote none of them is that
+              // this side changed underneath the paste: it filled to its cap, or gained the
+              // fund. Naming the cause it did not observe would be a guess.
+              "Nothing was written: this side changed while the paste was resolving. Check the funds above, then add them again."
             : "Check the amounts against your own split before sharing the link.",
     });
   }

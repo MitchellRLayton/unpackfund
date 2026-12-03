@@ -136,7 +136,7 @@ export function useComparison(): Comparison {
         next.push(entry);
       }
       // Every line was a duplicate: there is nothing to write, and a write would still
-      // push a history entry and a re-render for a page that did not change.
+      // re-render the page for a change that is not one.
       if (next.length === target.length) return 0;
       update(side === "a" ? next : live.a, side === "b" ? next : live.b);
       return next.length - target.length;

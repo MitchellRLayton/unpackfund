@@ -126,12 +126,14 @@
   flex-wrap: wrap;
 }
 
-/* The paste box's per-line preview: one line per pasted row, monospace numbers, so a
- * visitor can compare what they typed with what the app read before anything is
- * written. The same shape the Portfolio page's box uses (`Workspace.module.css`), kept
- * here rather than shared because `globals.css` is the file for primitives, and this is
- * one surface's list. Colour is never the only carrier: a refused line prints its
- * reason, and the counter beside the button says how many there are. */
+/* The paste box's per-line preview: one line per pasted row, tabular figures on the
+ * right, so a visitor can compare what they typed with what the app read before anything
+ * is written. The Portfolio page's box (`Workspace.module.css`) draws the same list; this
+ * one is a grid because a refusal wraps to two or three lines in a half-width column and
+ * `space-between` would push that block against the right edge. Kept here rather than
+ * shared because `globals.css` is the file for primitives, and this is one surface's list.
+ * Colour is never the only carrier: a refused line prints its reason, and the counter
+ * beside the button says how many there are. */
 .pastePreview {
   list-style: none;
   margin: var(--space-1) 0 0;
