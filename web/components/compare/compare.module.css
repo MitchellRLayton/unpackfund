@@ -548,6 +548,162 @@
   gap: 0.35em;
 }
 
+/* ---- Linked highlighting ------------------------------------------------ */
+
+/* A lit segment grows past the track, so the track stops clipping it. */
+.linkedBar {
+  overflow: visible;
+}
+
+.linkedSeg {
+  cursor: pointer;
+  border-inline-end: 1px solid var(--surface);
+  transition:
+    transform 160ms ease-out,
+    opacity 160ms ease-out;
+}
+
+.linkedSeg:last-child {
+  border-inline-end: 0;
+}
+
+.linkedSeg[data-lit="true"] {
+  transform: scaleY(1.3);
+}
+
+.linkedSeg[data-dim="true"] {
+  opacity: 0.3;
+}
+
+.legendButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  min-height: 1.75rem;
+  padding: 0.15rem 0.6rem;
+  font: inherit;
+  color: var(--graphite);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.legendButton[data-lit="true"] {
+  color: var(--ink);
+  background: var(--wash);
+  border-color: var(--rule-strong);
+}
+
+.legendButton[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.readout {
+  min-height: 1.5em;
+  margin: 0;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.linkedRow[data-lit="true"] > * {
+  background: var(--wash);
+}
+
+.rowKey {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+/* ---- Company size: one blue at five strengths (D-0032) ------------------ */
+
+/* The two palest steps sit under 3:1 on the page, so each carries an outline that does
+ * not: a segment's extent has to be findable, whatever its fill. */
+.rampGiant {
+  background: var(--band-giant);
+}
+
+.rampLarge {
+  background: color-mix(in oklch, var(--band-giant) 74%, transparent);
+}
+
+.rampMid {
+  background: color-mix(in oklch, var(--band-giant) 50%, transparent);
+}
+
+.rampSmall {
+  background: color-mix(in oklch, var(--band-giant) 28%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--band-giant) 65%, transparent);
+}
+
+.rampMicro {
+  background: color-mix(in oklch, var(--band-giant) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--band-giant) 65%, transparent);
+}
+
+/* ---- Overlap anatomy: shared, extra weight, one mix only ---------------- */
+
+.partShared {
+  background: var(--ink);
+}
+
+.partTiltA {
+  background: var(--fund-1);
+}
+
+.partTiltB {
+  background: var(--fund-2);
+}
+
+/* Outlined rather than filled, so "only here" reads apart from "extra here" without
+ * leaning on a change of shade. */
+.partOnlyA {
+  background: color-mix(in oklch, var(--fund-1) 28%, transparent);
+  box-shadow: inset 0 0 0 1px var(--fund-1);
+}
+
+.partOnlyB {
+  background: color-mix(in oklch, var(--fund-2) 28%, transparent);
+  box-shadow: inset 0 0 0 1px var(--fund-2);
+}
+
+.swatchTilt {
+  background: linear-gradient(135deg, var(--fund-1) 50%, var(--fund-2) 50%);
+}
+
+.swatchOnly {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--fund-1) 28%, transparent) 50%,
+    color-mix(in oklch, var(--fund-2) 28%, transparent) 50%
+  );
+  box-shadow: inset 0 0 0 1px var(--graphite);
+}
+
+.sharedBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-block: 1px solid var(--rule);
+}
+
+.subhead {
+  margin: 0;
+  font-size: var(--text-14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .linkedSeg {
+    transition: none;
+  }
+
+  .linkedSeg[data-lit="true"] {
+    transform: none;
+  }
+}
+
 .blendCell {
   border-left: 1px solid var(--rule);
 }

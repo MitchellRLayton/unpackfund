@@ -33,7 +33,7 @@ import {
   formatSignedDelta,
 } from "@/lib/format";
 import { encodePortfolio, fundEntries } from "@/lib/fragment";
-import type { Overlap } from "@/lib/overlap";
+import { buildOverlap, type Overlap, type OverlapRow } from "@/lib/overlap";
 import {
   computeSizeSplit,
   SIZE_BAND_LABELS,
@@ -159,6 +159,48 @@ export interface FootprintMatrixData {
   maxAbsDelta: number;
 }
 
+/**
+ * Each mix's traced weight beyond what both hold, in two parts. For a mix:
+ * `overlap + tilt + alone` is its traced weight, the same total as `overlap + onlyA`.
+ */
+export interface OverlapParts {
+  /** Extra weight in companies both mixes hold: `Σ max(0, w_own − w_other)`. */
+  tiltA: number;
+  tiltB: number;
+  /** Companies where that side's weight is the larger. */
+  tiltACount: number;
+  tiltBCount: number;
+  /** Weight in companies the other mix does not hold. */
+  aloneA: number;
+  aloneB: number;
+}
+
+/**
+ * Where the shared weight (`Σ min`) sits. Shares of each whole mix, like the overlap
+ * itself; what could not be placed is its own figure.
+ */
+export interface SharedPlacement {
+  markets: { byTier: Record<MarketBucket, number>; unplaced: number } | null;
+  sizes: {
+    rows: ReadonlyArray<{ band: SizeBand; weight: number }>;
+    giantLarge: number;
+    midMicro: number;
+    unplaced: number;
+  } | null;
+}
+
+/** One fund of Mix A against one fund of Mix B, each taken whole. */
+export interface FundPair {
+  a: string;
+  b: string;
+  /** The fund's weight inside its own mix. */
+  weightA: number;
+  weightB: number;
+  overlap: number;
+  band: OverlapBand;
+  sharedCompanies: number;
+}
+
 export interface ShiftHighlight {
   id: "market" | "size" | "breadth" | "fee";
   label: string;
@@ -183,6 +225,11 @@ export interface CompareProfile {
   overlapBand: OverlapBand;
   onlyA: number;
   onlyB: number;
+  parts: OverlapParts;
+  /** `null` when nothing is shared, or neither domiciles nor sizes are loaded. */
+  sharedPlacement: SharedPlacement | null;
+  /** Every fund of A against every fund of B, most alike first; empty for one against one. */
+  fundPairs: FundPair[];
   sharedCount: number;
   onlyACount: number;
   onlyBCount: number;
@@ -437,6 +484,142 @@ function mixFacts(input: SideInput): MixFacts {
   };
 }
 
+/** The market tier a company is placed in, by the precedence the Markets lens uses. */
+function placedTier(
+  row: Pick<LedgerRow, "company_id" | "country">,
+  countries: CompanyCountryMaps,
+  provider: Provider,
+  asOf?: string,
+): CountryTier | null {
+  const code =
+    countries.companies[row.company_id] ??
+    countries.contested?.[row.company_id] ??
+    row.country;
+  return tierOf(code, { provider, asOf });
+}
+
+/** Weight below this is float noise, not a part of anything. */
+const SHARED_FLOOR = 0.00005;
+
+/**
+ * Mix weights are sums of basis points times basis points, so two that differ differ by at
+ * least 1e-8. Anything smaller is what floating point leaves between equal weights.
+ */
+const SAME_WEIGHT = 1e-12;
+
+function overlapParts(rows: readonly OverlapRow[]): OverlapParts {
+  const parts: OverlapParts = {
+    tiltA: 0,
+    tiltB: 0,
+    tiltACount: 0,
+    tiltBCount: 0,
+    aloneA: 0,
+    aloneB: 0,
+  };
+  for (const row of rows) {
+    // Long positions only, as the overlap itself is computed.
+    const a = Math.max(0, row.weightA);
+    const b = Math.max(0, row.weightB);
+    // "Alone" is the holdings tabs' own partition: held here, absent there.
+    if (row.weightB === 0) parts.aloneA += a;
+    else if (a - b > SAME_WEIGHT) {
+      parts.tiltA += a - b;
+      parts.tiltACount += 1;
+    }
+    if (row.weightA === 0) parts.aloneB += b;
+    else if (b - a > SAME_WEIGHT) {
+      parts.tiltB += b - a;
+      parts.tiltBCount += 1;
+    }
+  }
+  return parts;
+}
+
+function sharedPlacement(
+  overlap: Overlap,
+  countries: CompanyCountryMaps | null,
+  sizes: CompanySizes | null,
+  provider: Provider,
+  asOf?: string,
+): SharedPlacement | null {
+  if (overlap.overlap <= SHARED_FLOOR || (!countries && !sizes)) return null;
+  const filed = new Map<string, LedgerRow>();
+  for (const row of [...overlap.ledgerB.rows, ...overlap.ledgerA.rows]) {
+    filed.set(row.company_id, row);
+  }
+  const shared: LedgerRow[] = [];
+  for (const row of overlap.rows) {
+    const weight = Math.min(Math.max(0, row.weightA), Math.max(0, row.weightB));
+    const source = filed.get(row.company_id);
+    if (weight > 0 && source) shared.push({ ...source, weight });
+  }
+
+  let markets: SharedPlacement["markets"] = null;
+  if (countries) {
+    const byTier: Record<MarketBucket, number> = { US: 0, DM: 0, EM: 0 };
+    for (const row of shared) {
+      const tier = placedTier(row, countries, provider, asOf);
+      if (tier) byTier[tier] += row.weight;
+    }
+    const placed = byTier.US + byTier.DM + byTier.EM;
+    markets = { byTier, unplaced: Math.max(0, overlap.overlap - placed) };
+  }
+
+  let split: SharedPlacement["sizes"] = null;
+  if (sizes) {
+    const size = computeSizeSplit({ rows: shared }, sizes);
+    const weightOf = (band: SizeBand) =>
+      size.rows.find((row) => row.band === band)?.weight ?? 0;
+    split = {
+      rows: size.rows.map((row) => ({ band: row.band, weight: row.weight })),
+      giantLarge: weightOf("giant") + weightOf("large"),
+      midMicro: weightOf("mid") + weightOf("small") + weightOf("micro"),
+      unplaced: Math.max(0, overlap.overlap - size.placed),
+    };
+  }
+
+  return { markets, sizes: split };
+}
+
+function fundPairs(
+  entriesA: readonly FundWeight[],
+  entriesB: readonly FundWeight[],
+  fundsA: readonly FundDocument[],
+  fundsB: readonly FundDocument[],
+): FundPair[] {
+  const held = (entries: readonly FundWeight[], funds: readonly FundDocument[]) =>
+    Object.entries(fractions(entries)).flatMap(([ticker, weight]) => {
+      const fund = funds.find((item) => item.ticker === ticker);
+      return fund && weight > 0 ? [{ ticker, weight, fund }] : [];
+    });
+  const left = held(entriesA, fundsA);
+  const right = held(entriesB, fundsB);
+  // One fund against one fund is the overlap itself, which the panel already states.
+  if (left.length * right.length < 2) return [];
+
+  const pairs: FundPair[] = [];
+  for (const a of left) {
+    for (const b of right) {
+      const pair = buildOverlap({
+        a: { funds: [a.fund], weightsBp: { [a.ticker]: 10_000 } },
+        b: { funds: [b.fund], weightsBp: { [b.ticker]: 10_000 } },
+      });
+      pairs.push({
+        a: a.ticker,
+        b: b.ticker,
+        weightA: a.weight,
+        weightB: b.weight,
+        overlap: pair.overlap,
+        band: bandOf(pair.overlap),
+        sharedCompanies: pair.sharedCount,
+      });
+    }
+  }
+  return pairs.sort(
+    (x, y) => y.overlap - x.overlap || x.a.localeCompare(y.a) || x.b.localeCompare(y.b),
+  );
+}
+
 function emptyBandRecord<T>(make: () => T): Record<SizeBand, T> {
   return {
     giant: make(),
@@ -464,12 +647,7 @@ function buildFootprint(
   const place = (rows: readonly LedgerRow[], side: "a" | "b") => {
     for (const row of rows) {
       if (row.weight <= 0) continue;
-      // The same precedence the Markets lens places a company by.
-      const code =
-        countries.companies[row.company_id] ??
-        countries.contested?.[row.company_id] ??
-        row.country;
-      const tier = tierOf(code, { provider, asOf });
+      const tier = placedTier(row, countries, provider, asOf);
       const size = sizes.caps[row.company_id];
       if (!tier || !size) continue;
       cells[tier][size.band][side] += row.weight;
@@ -749,6 +927,9 @@ export function buildCompareProfile(input: {
     overlapBand: bandOf(overlap.overlap),
     onlyA: overlap.onlyA,
     onlyB: overlap.onlyB,
+    parts: overlapParts(overlap.rows),
+    sharedPlacement: sharedPlacement(overlap, countries, sizes, provider, asOf),
+    fundPairs: fundPairs(input.entriesA, input.entriesB, input.fundsA, input.fundsB),
     sharedCount: overlap.sharedCount,
     // The holdings tabs' own partition, so the fold's summary and its tabs agree.
     onlyACount: onlyRows(overlap.rows, "a").length,

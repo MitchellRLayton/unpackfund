@@ -68,6 +68,7 @@ provenance of every number visible without a click.
    table under the chart. A single grey for the whole bar is a defect, not a style: it asks the reader to decode
    position instead of colour and makes two adjacent categories one shape (operator, 2026-11-07: "I don't want this all
    grey, users need to be able to differentiate"). The hue is reinforcement; the printed name and number are the fact.
+   One exception, recorded under _Charts and the size-band ramp_: Company size on `/compare` is one blue.
 
 ## Metadata first, method below the table (operator's instruction, 2026-11-02)
 
@@ -228,6 +229,31 @@ from its size. Two measured constraints shaped the values:
   tritanopia.** Inside that 3:1 cap there is not enough lightness range for five steps of one hue to be far enough
   apart, so the ramp changes hue as it goes; a pair that is close in lightness is never adjacent. `giant` and `mid` are
   both deep and sit two steps apart, which is the arrangement the test permits.
+
+### One blue on `/compare` (operator's decision, 2026-12-03, D-0032)
+
+The Company size bar on `/compare`, and the Blend Lab's size bar, draw **one blue at five strengths**: `--band-giant`
+at 100%, 74%, 50%, 28% and 13%, the largest companies darkest. The operator chose this over one hue per band for the
+page that sets two mixes side by side on an ordered scale. `/x` and the fund pages keep the five hues, and no token in
+`app/globals.css` changed.
+
+What it gives up, measured on the panel's surface: the two palest fills reach 1.78:1 and 1.29:1 in light (1.78:1 and
+1.27:1 in dark), under the 3:1 floor, and neighbouring steps sit about 12 to 27 dE apart, under the 28 dE floor. What
+stands in for those floors:
+
+- the two palest segments and their swatches carry an outline at 65% of the blue (4.79:1 light, 4.19:1 dark);
+- a hairline of the surface colour separates segments, and the bands keep their order, largest first;
+- the legend names each band, pointing at one lights it in both bars and in its row, and the table prints every number.
+
+This exception covers company size on `/compare` only. Another one-colour chart needs its own decision.
+
+### Linked highlighting and sorting on `/compare`
+
+- The legend buttons are the keyboard and touch control for a lit key; bar segments also answer a pointer. A lit
+  segment grows and the others dim; only `transform` and `opacity` move, and reduced motion drops both movements.
+- A table starts in the order the page computed, with no column marked, and sorts on its column buttons.
+- Overlap anatomy draws each mix in three parts: shared weight in ink, extra weight in shared companies in the mix's
+  fund colour, and companies only that mix holds as an outlined tint of it.
 
 `web/lib/theme.test.ts` holds both floors in both schemes, and `pipeline/tests/test_fund_pages_size.py` holds the page's
 half: every band draws its own segment class, the legend swatch reuses it, and a computed bar still prints every name

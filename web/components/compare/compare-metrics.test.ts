@@ -681,3 +681,106 @@ describe("share classes on a comparison", () => {
     );
   });
 });
+
+describe("the three parts of each mix", () => {
+  const { profile } = compare([X], [Y]);
+
+  it("splits what is not shared into extra weight and companies held alone", () => {
+    // Shared is min(50,15) alpha + min(20,40) gamma = 35.
+    // X: extra in alpha 50 − 15 = 35; beta, 30, is X's alone. 35 + 35 + 30 = 100 traced.
+    // Y: extra in gamma 40 − 20 = 20; delta, 25, is Y's alone. 35 + 20 + 25 = 80 traced.
+    expect(profile.parts.tiltA).toBeCloseTo(0.35, 12);
+    expect(profile.parts.aloneA).toBeCloseTo(0.3, 12);
+    expect(profile.parts.tiltB).toBeCloseTo(0.2, 12);
+    expect(profile.parts.aloneB).toBeCloseTo(0.25, 12);
+    expect([profile.parts.tiltACount, profile.parts.tiltBCount]).toEqual([1, 1]);
+    expect(profile.overlapPct + profile.parts.tiltA + profile.parts.aloneA).toBeCloseTo(
+      1,
+      12,
+    );
+    expect(profile.overlapPct + profile.parts.tiltB + profile.parts.aloneB).toBeCloseTo(
+      0.8,
+      12,
+    );
+  });
+
+  it("does not call equal weights higher because their floats differ", () => {
+    // 60% of 45 bp is the 27 bp the other side holds, and the two floats differ in the
+    // last place. beta is the rest of each side.
+    const part = fund("PPP", [holding("alpha", 45), holding("beta", 9955)]);
+    const rest = fund("RRR", [holding("beta", 10_000)]);
+    const same = fund("SSS", [holding("alpha", 27), holding("beta", 9973)]);
+    const { profile: level } = compare(
+      [part, rest],
+      [same],
+      [
+        { ticker: "PPP", weight_bp: 6000 },
+        { ticker: "RRR", weight_bp: 4000 },
+      ],
+    );
+    expect(level.sharedCount).toBe(2);
+    expect([level.parts.tiltACount, level.parts.tiltBCount]).toEqual([0, 0]);
+    expect([level.parts.tiltA, level.parts.tiltB]).toEqual([0, 0]);
+  });
+
+  it("places the shared weight by market and by company size", () => {
+    // alpha (US, giant) shares 15; gamma (TW, emerging, small) shares 20.
+    const markets = profile.sharedPlacement?.markets;
+    expect(markets?.byTier.US).toBeCloseTo(0.15, 12);
+    expect(markets?.byTier.DM).toBeCloseTo(0, 12);
+    expect(markets?.byTier.EM).toBeCloseTo(0.2, 12);
+    expect(markets?.unplaced).toBeCloseTo(0, 12);
+    expect(profile.sharedPlacement?.sizes?.giantLarge).toBeCloseTo(0.15, 12);
+    expect(profile.sharedPlacement?.sizes?.midMicro).toBeCloseTo(0.2, 12);
+    expect(profile.sharedPlacement?.sizes?.unplaced).toBeCloseTo(0, 12);
+  });
+
+  it("states what it cannot place instead of spreading it", () => {
+    const { profile: partial } = compare(
+      [X],
+      [Y],
+      undefined,
+      undefined,
+      sizesOf({ alpha: "giant" }),
+      { companies: { alpha: "US" }, contested: {} },
+    );
+    // gamma's 20 has neither a country nor a size here.
+    expect(partial.sharedPlacement?.markets?.unplaced).toBeCloseTo(0.2, 12);
+    expect(partial.sharedPlacement?.sizes?.unplaced).toBeCloseTo(0.2, 12);
+    expect(partial.sharedPlacement?.sizes?.midMicro).toBeCloseTo(0, 12);
+  });
+
+  it("places nothing when nothing is shared or nothing can place it", () => {
+    const apart = compare(
+      [fund("AAA", [holding("alpha", 10_000)])],
+      [fund("BBB", [holding("beta", 10_000)])],
+    );
+    expect(apart.profile.sharedPlacement).toBeNull();
+    expect(
+      compare([X], [Y], undefined, undefined, null, null).profile.sharedPlacement,
+    ).toBeNull();
+  });
+
+  it("pairs every fund of one mix with every fund of the other, most alike first", () => {
+    expect(profile.fundPairs).toEqual([]);
+
+    const mixed = compare(
+      [X, Y],
+      [Y],
+      [
+        { ticker: "XXX", weight_bp: 6000 },
+        { ticker: "YYY", weight_bp: 4000 },
+      ],
+    );
+    // YYY against itself shares all it traces, 80; XXX against YYY shares 35.
+    expect(
+      mixed.profile.fundPairs.map((pair) => [pair.a, pair.b, pair.weightA, pair.weightB]),
+    ).toEqual([
+      ["YYY", "YYY", 0.4, 1],
+      ["XXX", "YYY", 0.6, 1],
+    ]);
+    expect(mixed.profile.fundPairs[0]?.overlap).toBeCloseTo(0.8, 12);
+    expect(mixed.profile.fundPairs[1]?.overlap).toBeCloseTo(0.35, 12);
+    expect(mixed.profile.fundPairs[1]?.sharedCompanies).toBe(2);
+  });
+});
