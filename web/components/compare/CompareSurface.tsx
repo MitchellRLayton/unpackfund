@@ -300,9 +300,11 @@ export function CompareSurface() {
           </p>
         </div>
         <p className="small">
-          <Link href={`/x/#${encodeComparison(portfolio, [])}`}>
+          {/* A document load, not `Link`: its history write fires no fragment event, so
+              the next page would read this page's cached fragment and show nothing. */}
+          <a href={`/x/#${encodeComparison(portfolio, [])}`}>
             Open {filledLabel} in the X-Ray
-          </Link>
+          </a>
         </p>
       </div>
     );
