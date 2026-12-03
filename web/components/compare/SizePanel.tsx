@@ -16,8 +16,15 @@ import {
   ScaleRow,
   Swatch,
 } from "./compare-ui";
-import { LinkedLegend, linkedRow, Readout, useLinked, type Linked } from "./linked";
-import { SortHead, useColumnSort } from "./SortHead";
+import {
+  LinkedLegend,
+  linkedRow,
+  Readout,
+  RowKey,
+  useLinked,
+  type Linked,
+} from "@/components/charts/linked";
+import { SortHead, useColumnSort } from "@/components/charts/SortHead";
 
 type SizeColumn = "band" | "a" | "b" | "delta";
 
@@ -150,10 +157,10 @@ export function SizePanel({ profile }: { profile: CompareProfile }) {
               {rows.map((row) => (
                 <tr key={row.band} {...linkedRow(link, row.band)}>
                   <th scope="row">
-                    <span className={styles.rowKey}>
+                    <RowKey>
                       <Swatch className={BAND_SEGMENT[row.band]} />
                       {row.label}
-                    </span>
+                    </RowKey>
                   </th>
                   <td className="num">{formatShare(row.weightA)}</td>
                   <td className="num">{formatShare(row.weightB)}</td>

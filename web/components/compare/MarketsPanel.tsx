@@ -19,8 +19,15 @@ import {
   Swatch,
   TIER_SEGMENT,
 } from "./compare-ui";
-import { LinkedLegend, linkedRow, Readout, useLinked, type Linked } from "./linked";
-import { SortHead, useColumnSort } from "./SortHead";
+import {
+  LinkedLegend,
+  linkedRow,
+  Readout,
+  RowKey,
+  useLinked,
+  type Linked,
+} from "@/components/charts/linked";
+import { SortHead, useColumnSort } from "@/components/charts/SortHead";
 
 type MarketColumn = "bucket" | "a" | "b" | "delta";
 type CountryColumn = "code" | "a" | "b" | "delta";
@@ -169,10 +176,10 @@ export function MarketsPanel({
               {markets.map((row) => (
                 <tr key={row.bucket} {...linkedRow(link, row.bucket)}>
                   <th scope="row">
-                    <span className={styles.rowKey}>
+                    <RowKey>
                       <Swatch className={TIER_SEGMENT[row.bucket]} />
                       {row.bucket}
-                    </span>
+                    </RowKey>
                   </th>
                   <td className="num">{formatShare(row.weightA)}</td>
                   <td className="num">{formatShare(row.weightB)}</td>

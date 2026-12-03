@@ -15,8 +15,14 @@ import {
   Swatch,
   TIER_SEGMENT,
 } from "./compare-ui";
-import { LinkedLegend, linkedRow, Readout, useLinked } from "./linked";
-import { SortHead, useColumnSort } from "./SortHead";
+import {
+  LinkedLegend,
+  linkedRow,
+  Readout,
+  RowKey,
+  useLinked,
+} from "@/components/charts/linked";
+import { SortHead, useColumnSort } from "@/components/charts/SortHead";
 
 type Part = "shared" | "tilt" | "alone";
 
@@ -153,7 +159,7 @@ function Pairs({ pairs, profile }: { pairs: FundPair[]; profile: CompareProfile 
                   <td className="num">{formatPct1(pair.weightA)}</td>
                   <td className="num">{formatPct1(pair.weightB)}</td>
                   <td className="num">
-                    <span className={styles.rowKey}>
+                    <RowKey>
                       <span
                         className={styles.dot}
                         style={{ background: pair.band.token }}
@@ -161,7 +167,7 @@ function Pairs({ pairs, profile }: { pairs: FundPair[]; profile: CompareProfile 
                       />
                       {formatShare(pair.overlap)}
                       <span className="visually-hidden">, {pair.band.label}</span>
-                    </span>
+                    </RowKey>
                   </td>
                   <td className="num">{formatCount(pair.sharedCompanies)}</td>
                 </tr>
@@ -332,10 +338,10 @@ export function OverlapAnatomy({ profile }: { profile: CompareProfile }) {
               {rows.map((row) => (
                 <tr key={row.part} {...linkedRow(link, row.part)}>
                   <th scope="row">
-                    <span className={styles.rowKey}>
+                    <RowKey>
                       <Swatch className={row.swatch} />
                       {row.label}
-                    </span>
+                    </RowKey>
                   </th>
                   <td className="num">{formatShare(row.a)}</td>
                   <td className="num">{formatShare(row.b)}</td>

@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 
-import { TableScroll } from "@/components/TableScroll";
+import {
+  LinkedBarsSpecimen,
+  SortableTableSpecimen,
+} from "@/components/charts/DesignSpecimens";
 import { flagEmoji } from "@/lib/country-flag";
 
 /**
@@ -51,15 +54,6 @@ const TYPE_SCALE = [
   ["--text-16", "16", "body"],
   ["--text-14", "14", "table, secondary"],
   ["--text-12", "12", "labels, captions"],
-] as const;
-
-const ROWS = [
-  ["Apple Inc.", "AAPL", "US", "US", 6.12, 58, 4],
-  ["Microsoft Corp.", "MSFT", "US", "US", 5.44, 58, 4],
-  ["Nestlé S.A.", "NESN", "CH", "DM", 2.31, 41, 3],
-  ["Taiwan Semiconductor", "TSM", "TW", "EM", 2.04, 44, 3],
-  ["Samsung Electronics", "005930", "KR", "EM", 1.72, 39, 2],
-  ["Cayman holdco", "—", "KY", "US", 0.86, 0, 1],
 ] as const;
 
 export default function DesignPage() {
@@ -302,44 +296,7 @@ export default function DesignPage() {
             <h3 className="panel__title">Market split, one scale</h3>
           </div>
           <div className="panel__body stack">
-            <div>
-              <p className="small muted">This mix</p>
-              <div
-                className="bar bar--tall"
-                role="img"
-                aria-label="This mix: 63.0% United States, 28.0% international developed ex-US, 9.0% emerging markets"
-              >
-                <span className="bar__seg bar__seg--us" style={{ width: "63%" }} />
-                <span className="bar__seg bar__seg--dm" style={{ width: "28%" }} />
-                <span className="bar__seg bar__seg--em" style={{ width: "9%" }} />
-              </div>
-            </div>
-            <div>
-              <p className="small muted">The benchmark</p>
-              <div
-                className="bar bar--tall"
-                role="img"
-                aria-label="Benchmark: 64.0% United States, 27.0% international developed ex-US, 9.0% emerging markets"
-              >
-                <span className="bar__seg bar__seg--us" style={{ width: "64%" }} />
-                <span className="bar__seg bar__seg--dm" style={{ width: "27%" }} />
-                <span className="bar__seg bar__seg--em" style={{ width: "9%" }} />
-              </div>
-            </div>
-            <div className="legend">
-              <span className="legend__item">
-                <span className="legend__swatch bar__seg--us" aria-hidden="true" /> United
-                States 63.0%
-              </span>
-              <span className="legend__item">
-                <span className="legend__swatch bar__seg--dm" aria-hidden="true" />{" "}
-                International Developed ex-US 28.0%
-              </span>
-              <span className="legend__item">
-                <span className="legend__swatch bar__seg--em" aria-hidden="true" />{" "}
-                Emerging Markets 9.0%
-              </span>
-            </div>
+            <LinkedBarsSpecimen />
 
             <div className="stack stack--tight">
               <div className="row">
@@ -410,61 +367,7 @@ export default function DesignPage() {
           carrier of the fact. An untiered row is solid grey; an unknown country is
           dashed. A directly held row is tinted.
         </p>
-        <TableScroll label="Table example">
-          <table className="table">
-            <caption className="small muted">
-              Largest companies in the mix, by portfolio weight. Market tier is shown as a
-              left edge and a country code.
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col" className="num">
-                  #
-                </th>
-                <th scope="col">Company</th>
-                <th scope="col" aria-sort="none">
-                  <button type="button" className="table__sort">
-                    Country
-                  </button>
-                </th>
-                <th scope="col" className="num">
-                  Weight
-                </th>
-                <th scope="col" className="num">
-                  Held by
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {ROWS.map(([name, ticker, country, tier, weight, , funds], index) => (
-                <tr
-                  key={name}
-                  data-tier={tier}
-                  data-country-missing={country === null ? "true" : undefined}
-                  data-direct={index === 1 ? "true" : undefined}
-                >
-                  <td className="num tiny muted">{index + 1}</td>
-                  <td>
-                    <span className="tier-edge" aria-hidden="true" />
-                    <strong>{name}</strong>{" "}
-                    <span className="mono tiny muted">{ticker}</span>
-                  </td>
-                  <td>
-                    {country ? (
-                      <span className="country-tag">
-                        <span aria-hidden="true">{flagEmoji(country)}</span> {country}
-                      </span>
-                    ) : (
-                      <span className="muted">Unknown</span>
-                    )}
-                  </td>
-                  <td className="num">{weight.toFixed(2)}%</td>
-                  <td className="num">{funds}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableScroll>
+        <SortableTableSpecimen />
       </section>
 
       <section className="stack stack--loose">

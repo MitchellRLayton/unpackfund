@@ -3,6 +3,12 @@
  * signed-difference cell. Nothing here computes a figure; `compare-metrics.ts` does.
  */
 
+import {
+  StackedBar,
+  Swatch,
+  type BarSegment,
+  type Linked,
+} from "@/components/charts/linked";
 import type { CountryTier } from "@/lib/country-tier";
 import type { DiversificationBand } from "@/lib/effective-holdings-view";
 import { deltaInkClass, formatPct1, formatSignedDelta, isPpZero } from "@/lib/format";
@@ -10,7 +16,8 @@ import { SIZE_BAND_SEGMENT } from "@/lib/size-split";
 import type { SizeBand } from "@/lib/types";
 
 import styles from "./compare.module.css";
-import type { Linked } from "./linked";
+
+export { StackedBar, Swatch, type BarSegment };
 
 export const TIER_SEGMENT: Record<CountryTier, string> = {
   US: "bar__seg--us",
@@ -27,60 +34,6 @@ export const BAND_SEGMENT: Record<SizeBand, string> = SIZE_BAND_SEGMENT;
 
 /** Unplaced weight above this is money worth a line; below it, float noise. */
 export const NEGLIGIBLE = 0.00005;
-
-export interface BarSegment<K extends string = string> {
-  key: K;
-  weight: number;
-  /** A segment class, or `color` for a segment with no class of its own. */
-  className?: string;
-  color?: string;
-}
-
-/**
- * One stacked bar. `total` is the weight the full width stands for, and `description`
- * reads every figure aloud, so colour is never the only carrier. With `link`, pointing at
- * a segment lights its key everywhere the panel shows it.
- */
-export function StackedBar<K extends string>({
-  description,
-  segments,
-  total = 1,
-  link,
-}: {
-  description: string;
-  segments: ReadonlyArray<BarSegment<K>>;
-  total?: number;
-  link?: Linked<K>;
-}) {
-  // A linked bar draws only what has weight, so no empty segment leaves a hairline.
-  const drawn = link ? segments.filter((segment) => segment.weight > 0) : segments;
-  return (
-    <div
-      className={link ? `bar bar--tall ${styles.linkedBar}` : "bar bar--tall"}
-      role="img"
-      aria-label={description}
-    >
-      {drawn.map((segment) => (
-        <span
-          key={segment.key}
-          className={["bar__seg", segment.className, link ? styles.linkedSeg : null]
-            .filter(Boolean)
-            .join(" ")}
-          style={{
-            width: `${total > 0 ? (Math.max(0, segment.weight) / total) * 100 : 0}%`,
-            background: segment.color,
-          }}
-          data-key={link ? segment.key : undefined}
-          data-lit={link && link.active === segment.key ? true : undefined}
-          data-dim={link && link.active && link.active !== segment.key ? true : undefined}
-          onMouseEnter={link ? () => link.point(segment.key) : undefined}
-          onMouseLeave={link ? () => link.point(null) : undefined}
-          onClick={link ? () => link.pin(segment.key) : undefined}
-        />
-      ))}
-    </div>
-  );
-}
 
 /** A named bar in a column of bars that share one scale. */
 export function BarRow<K extends string>({
@@ -122,16 +75,6 @@ export function ScaleRow({ max = 1 }: { max?: number }) {
         <span>{scaled ? formatPct1(max) : "100%"}</span>
       </div>
     </div>
-  );
-}
-
-export function Swatch({ className, color }: { className?: string; color?: string }) {
-  return (
-    <span
-      className={className ? `legend__swatch ${className}` : "legend__swatch"}
-      style={color ? { background: color } : undefined}
-      aria-hidden="true"
-    />
   );
 }
 
