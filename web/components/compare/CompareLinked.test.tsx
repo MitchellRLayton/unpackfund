@@ -155,23 +155,27 @@ describe("linked highlighting", () => {
   });
 });
 
-describe("one-blue size ramp", () => {
-  it("paints Company size segments and swatches with five ramp classes rather than band hues", () => {
+describe("standardized DESIGN.md size-band hues", () => {
+  it("paints Company size segments and swatches with the five globals.css band classes", () => {
     open();
     const size = panel("Company size");
     const html = size.innerHTML;
-    expect(html).not.toContain("bar__seg--band-");
-    expect(size.querySelectorAll('[class*="rampGiant"]').length).toBeGreaterThanOrEqual(
+    expect(html).not.toContain("rampGiant");
+    expect(html).not.toContain("rampLarge");
+    expect(html).not.toContain("rampMid");
+    expect(html).not.toContain("rampSmall");
+    expect(html).not.toContain("rampMicro");
+    expect(size.querySelectorAll(".bar__seg--band-giant").length).toBeGreaterThanOrEqual(
       2,
     );
-    expect(size.querySelectorAll('[class*="rampLarge"]').length).toBeGreaterThanOrEqual(
+    expect(size.querySelectorAll(".bar__seg--band-large").length).toBeGreaterThanOrEqual(
       2,
     );
-    expect(size.querySelectorAll('[class*="rampSmall"]').length).toBeGreaterThanOrEqual(
+    expect(size.querySelectorAll(".bar__seg--band-small").length).toBeGreaterThanOrEqual(
       2,
     );
-    expect(size.querySelectorAll('[class*="rampMid"]').length).toBeGreaterThanOrEqual(1);
-    expect(size.querySelectorAll('[class*="rampMicro"]').length).toBeGreaterThanOrEqual(
+    expect(size.querySelectorAll(".bar__seg--band-mid").length).toBeGreaterThanOrEqual(1);
+    expect(size.querySelectorAll(".bar__seg--band-micro").length).toBeGreaterThanOrEqual(
       1,
     );
   });

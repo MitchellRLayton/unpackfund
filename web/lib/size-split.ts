@@ -16,6 +16,15 @@ export const SIZE_BAND_LABELS: Record<SizeBand, string> = {
   micro: "Micro",
 };
 
+/** Standardized five-hue segment classes defined in `app/globals.css`. */
+export const SIZE_BAND_SEGMENT: Record<SizeBand, string> = {
+  giant: "bar__seg--band-giant",
+  large: "bar__seg--band-large",
+  mid: "bar__seg--band-mid",
+  small: "bar__seg--band-small",
+  micro: "bar__seg--band-micro",
+};
+
 export interface SizeBandRow {
   band: SizeBand;
   label: string;
