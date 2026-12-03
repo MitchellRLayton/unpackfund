@@ -25,7 +25,7 @@ import {
   StackedBar,
   TIER_SEGMENT,
 } from "./compare-ui";
-import { LinkedLegend, useLinked } from "./linked";
+import { LinkedLegend, useLinked } from "@/components/charts/linked";
 
 const PRESETS = [100, 75, 50, 25, 0] as const;
 

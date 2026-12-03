@@ -237,11 +237,13 @@ and number. Colour is reinforcement in both — remove it and the page still rea
 
 The Company size bar on `/compare`, and the Blend Lab's size bar, use the same five-hue `--band-giant` … `--band-micro` ramp as `/x` and `/f/*` (all five steps clear the 3:1 and 28 dE floors in `web/lib/theme.test.ts` in both light and dark schemes). The earlier one-blue experiment (`D-0032`) was reversed on 2026-12-03 so every Company size and Markets surface uses one palette.
 
-### Linked highlighting and sorting on `/compare`
+### Linked highlighting and sorting
+
+Shared across `/compare`, `/x` (`Markets` and `Company size`), `/c` (`CompanyDetail`), and `/design` via `web/components/charts/`:
 
 - The legend buttons are the keyboard and touch control for a lit key; bar segments also answer a pointer. A lit
   segment grows and the others dim; only `transform` and `opacity` move, and reduced motion drops both movements.
-- A table starts in the order the page computed, with no column marked, and sorts on its column buttons.
+- Tables open in their natural computed order (`aria-sort="none"`) and sort when a column button is activated.
 - Overlap anatomy draws each mix in three parts: shared weight in ink, extra weight in shared companies in the mix's
   fund colour, and companies only that mix holds as an outlined tint of it.
 

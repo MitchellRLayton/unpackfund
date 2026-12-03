@@ -28,16 +28,24 @@
  * tooltip's word are all text, so colour is still never the only carrier (H9).
  */
 
-import { TableScroll } from "@/components/TableScroll";
-import { PortfolioSizeSplit } from "@/components/size/SizeSplitSection";
 import { useMemo } from "react";
 
+import {
+  LinkedLegend,
+  linkedRow,
+  Readout,
+  StackedBar,
+  useLinked,
+} from "@/components/charts/linked";
+import { SortHead, useColumnSort } from "@/components/charts/SortHead";
+import { InfoTip } from "@/components/feedback/InfoTip";
+import { PortfolioSizeSplit } from "@/components/size/SizeSplitSection";
+import { TableScroll } from "@/components/TableScroll";
+import type { LensProps } from "@/components/workspace/types";
 import { flagEmoji } from "@/lib/country-flag";
 import { PROVIDERS, PROVIDER_NAMES } from "@/lib/country-tier";
 import { saveCsv } from "@/lib/export";
 import { formatCount, formatShare } from "@/lib/format";
-import { InfoTip } from "@/components/feedback/InfoTip";
-import type { LensProps } from "@/components/workspace/types";
 
 import { LensExport, LensProblem, LensSection, LensState } from "./lens-chrome";
 import { lensCsvName, marketsCsv } from "./lens-csv";
@@ -64,6 +72,12 @@ const ROW_FILL: Record<MarketBucket, string> = {
   DM: "rowbar__fill--dm",
   EM: "rowbar__fill--em",
 };
+
+const MARKET_ORDER: Record<MarketBucket, number> = { US: 0, DM: 1, EM: 2 };
+
+type MarketCol = "bucket" | "weight" | "companies";
+type CountryCol = "code" | "tier" | "weight" | "companies";
+type MovesCol = "code" | "weight" | "msci" | "ftse";
 
 /** `concepts.market_tier.popover` — the Tier column's one explanation (R4). */
 const MARKET_TIER_TIP =
@@ -104,6 +118,10 @@ export function MarketsLens({ model }: LensProps) {
   const contested = model.contested;
   const funds = model.funds;
   const fundWeights = model.split.fundWeights;
+  const link = useLinked<MarketBucket>();
+  const marketSort = useColumnSort<MarketCol>();
+  const countrySort = useColumnSort<CountryCol>();
+  const movesSort = useColumnSort<MovesCol>();
 
   const analysis = useMemo(() => {
     if (!ledger) return null;
@@ -181,6 +199,32 @@ export function MarketsLens({ model }: LensProps) {
   const notable = moves.filter(
     (move) => split.placed > 0 && move.weight / split.placed >= NOTABLE_MOVE,
   );
+  const lit = split.tiers.find((tier) => tier.bucket === link.active) ?? null;
+  const marketRows = marketSort.order(split.tiers, {
+    bucket: (a, b) => MARKET_ORDER[a.bucket] - MARKET_ORDER[b.bucket],
+    weight: (a, b) => a.weight - b.weight,
+    companies: (a, b) => a.companies - b.companies,
+  });
+  const countryRows = countrySort.order(split.countries, {
+    code: (a, b) => a.code.localeCompare(b.code),
+    tier: (a, b) =>
+      MARKET_ORDER[a.tier] - MARKET_ORDER[b.tier] || a.code.localeCompare(b.code),
+    weight: (a, b) => a.weight - b.weight,
+    companies: (a, b) => a.companies - b.companies,
+  });
+  const moveRows = movesSort.order(moves, {
+    code: (a, b) => a.code.localeCompare(b.code),
+    weight: (a, b) => a.weight - b.weight,
+    msci: (a, b) =>
+      MARKET_ORDER[provider === "MSCI" ? a.from : a.to] -
+      MARKET_ORDER[provider === "MSCI" ? b.from : b.to],
+    ftse: (a, b) =>
+      MARKET_ORDER[provider === "MSCI" ? a.to : a.from] -
+      MARKET_ORDER[provider === "MSCI" ? b.to : b.from],
+  });
+  const barSummary = split.tiers
+    .map((tier) => `${formatShare(tier.weight)} ${MARKET_LONG[tier.bucket]}`)
+    .join(", ");
 
   const exportMarkets = () => {
     saveCsv(
@@ -257,31 +301,31 @@ export function MarketsLens({ model }: LensProps) {
           </div>
         </div>
 
-        <div className="bar bar--tall" aria-hidden="true">
-          {split.tiers.map((tier) => (
-            <span
-              key={tier.bucket}
-              className={`bar__seg ${SEGMENT_BACKGROUND[tier.bucket]}`}
-              style={{
-                width: `${
-                  split.placed > 0 ? (Math.max(0, tier.weight) / split.placed) * 100 : 0
-                }%`,
-              }}
-            />
-          ))}
-        </div>
-        <div className="legend">
-          {split.tiers.map((tier) => (
-            <span key={tier.bucket} className="legend__item">
-              <span
-                className={`legend__swatch ${SEGMENT_BACKGROUND[tier.bucket]}`}
-                aria-hidden="true"
-              />
-              {tier.bucket}
-              <InfoTip label={tier.bucket}>{MARKET_LONG[tier.bucket]}</InfoTip>
-            </span>
-          ))}
-        </div>
+        <StackedBar
+          description={barSummary}
+          segments={split.tiers.map((tier) => ({
+            key: tier.bucket,
+            weight: tier.weight,
+            className: SEGMENT_BACKGROUND[tier.bucket],
+          }))}
+          total={split.placed}
+          link={link}
+        />
+        <LinkedLegend
+          label="Markets"
+          items={split.tiers.map((tier) => ({
+            key: tier.bucket,
+            label: tier.bucket,
+            swatch: SEGMENT_BACKGROUND[tier.bucket],
+            tip: <InfoTip label={tier.bucket}>{MARKET_LONG[tier.bucket]}</InfoTip>,
+          }))}
+          link={link}
+        />
+        <Readout>
+          {lit
+            ? `${MARKET_LONG[lit.bucket]}: ${formatShare(lit.weight)} (${formatCount(lit.companies)} ${lit.companies === 1 ? "company" : "companies"})`
+            : "Select a market to light it in the bar and in the tables."}
+        </Readout>
 
         {/* CN_MARKETS_OUTSIDE, directly under the legend it explains. */}
         {outsideLine === null ? null : <p className="small muted">{outsideLine}</p>}
@@ -310,16 +354,27 @@ export function MarketsLens({ model }: LensProps) {
                 </caption>
                 <thead>
                   <tr>
-                    <th scope="col">Country</th>
-                    <th scope="col" className="num">
-                      Share of the bar
-                    </th>
-                    <th scope="col">Under {PROVIDER_NAMES.MSCI}</th>
-                    <th scope="col">Under {PROVIDER_NAMES.FTSE}</th>
+                    <SortHead label="Country" column="code" sort={movesSort} />
+                    <SortHead
+                      label="Share of the bar"
+                      column="weight"
+                      sort={movesSort}
+                      numeric
+                    />
+                    <SortHead
+                      label={`Under ${PROVIDER_NAMES.MSCI}`}
+                      column="msci"
+                      sort={movesSort}
+                    />
+                    <SortHead
+                      label={`Under ${PROVIDER_NAMES.FTSE}`}
+                      column="ftse"
+                      sort={movesSort}
+                    />
                   </tr>
                 </thead>
                 <tbody>
-                  {moves.map((move) => {
+                  {moveRows.map((move) => {
                     const underMsci = provider === "MSCI" ? move.from : move.to;
                     const underFtse = provider === "MSCI" ? move.to : move.from;
                     return (
@@ -392,24 +447,38 @@ export function MarketsLens({ model }: LensProps) {
             </caption>
             <thead>
               <tr>
-                <th scope="col">Market</th>
-                <th scope="col" className="num">
-                  Weight
-                  <InfoTip label="Weight">
-                    Share of the weight we can place in a market.
-                  </InfoTip>
-                </th>
-                <th scope="col" className="num">
-                  Companies
-                  <InfoTip label="Companies">
-                    Each company counted once, however many funds hold it.
-                  </InfoTip>
-                </th>
+                <SortHead label="Market" column="bucket" sort={marketSort} />
+                <SortHead
+                  label="Weight"
+                  column="weight"
+                  sort={marketSort}
+                  numeric
+                  tip={
+                    <InfoTip label="Weight">
+                      Share of the weight we can place in a market.
+                    </InfoTip>
+                  }
+                />
+                <SortHead
+                  label="Companies"
+                  column="companies"
+                  sort={marketSort}
+                  numeric
+                  tip={
+                    <InfoTip label="Companies">
+                      Each company counted once, however many funds hold it.
+                    </InfoTip>
+                  }
+                />
               </tr>
             </thead>
             <tbody>
-              {split.tiers.map((tier) => (
-                <tr key={tier.bucket} data-tier={tier.bucket}>
+              {marketRows.map((tier) => (
+                <tr
+                  key={tier.bucket}
+                  data-tier={tier.bucket}
+                  {...linkedRow(link, tier.bucket)}
+                >
                   <th scope="row">{tier.bucket}</th>
                   <td className="num">{formatShare(tier.weight)}</td>
                   <td className="num">{formatCount(tier.companies)}</td>
@@ -440,26 +509,38 @@ export function MarketsLens({ model }: LensProps) {
             </caption>
             <thead>
               <tr>
-                <th scope="col">Country</th>
-                <th scope="col">
-                  Tier
-                  <InfoTip label="Tier">{MARKET_TIER_TIP}</InfoTip>
-                </th>
-                <th scope="col" className="num">
-                  Weight
-                  <InfoTip label="Weight">Share of your whole portfolio.</InfoTip>
-                </th>
-                <th scope="col" className="num">
-                  Companies
-                </th>
+                <SortHead label="Country" column="code" sort={countrySort} />
+                <SortHead
+                  label="Tier"
+                  column="tier"
+                  sort={countrySort}
+                  tip={<InfoTip label="Tier">{MARKET_TIER_TIP}</InfoTip>}
+                />
+                <SortHead
+                  label="Weight"
+                  column="weight"
+                  sort={countrySort}
+                  numeric
+                  tip={<InfoTip label="Weight">Share of your whole portfolio.</InfoTip>}
+                />
+                <SortHead
+                  label="Companies"
+                  column="companies"
+                  sort={countrySort}
+                  numeric
+                />
                 <th scope="col">
                   <span className="visually-hidden">Bar</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {split.countries.map((country) => (
-                <tr key={country.code} data-tier={country.tier}>
+              {countryRows.map((country) => (
+                <tr
+                  key={country.code}
+                  data-tier={country.tier}
+                  {...linkedRow(link, country.tier)}
+                >
                   <th scope="row">
                     {/* The flag is derived from the code and is decoration: the glyph
                       is `aria-hidden` and a screen reader hears the code, exactly as it

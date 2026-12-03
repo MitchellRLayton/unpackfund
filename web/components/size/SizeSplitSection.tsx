@@ -2,6 +2,16 @@
 
 import { useMemo } from "react";
 
+import {
+  LinkedLegend,
+  linkedRow,
+  Readout,
+  RowKey,
+  StackedBar,
+  Swatch,
+  useLinked,
+} from "@/components/charts/linked";
+import { SortHead, useColumnSort } from "@/components/charts/SortHead";
 import { TableScroll } from "@/components/TableScroll";
 import { formatCount, formatShare } from "@/lib/format";
 import {
@@ -20,24 +30,10 @@ const BAND_VAR: Record<SizeBand, string> = {
   micro: "var(--band-micro)",
 };
 
+type SizeColumn = "band" | "weight" | "companies";
+
 function ariaSummary(split: SizeSplit): string {
   return split.rows.map((row) => `${formatShare(row.weight)} ${row.label}`).join(", ");
-}
-
-function SizeLegend({ labels }: { labels: Record<SizeBand, string> }) {
-  return (
-    <div className="legend">
-      {SIZE_BANDS.map((band) => (
-        <span key={band} className="legend__item">
-          <span
-            className={`legend__swatch ${SIZE_BAND_SEGMENT[band]}`}
-            aria-hidden="true"
-          />
-          {labels[band]}
-        </span>
-      ))}
-    </div>
-  );
 }
 
 /**
@@ -50,6 +46,8 @@ export function PortfolioSizeSplit({
   ledger: Ledger;
   sizes: CompanySizes | null;
 }) {
+  const link = useLinked<SizeBand>();
+  const sort = useColumnSort<SizeColumn>();
   const split = useMemo(
     () => (sizes ? computeSizeSplit(ledger, sizes) : null),
     [ledger, sizes],
@@ -58,22 +56,41 @@ export function PortfolioSizeSplit({
   if (!sizes || !split || split.placed <= 0) return null;
 
   const maxBand = Math.max(...split.rows.map((row) => Math.max(0, row.weight)), 0);
+  const lit = split.rows.find((row) => row.band === link.active) ?? null;
+  const rows = sort.order(split.rows, {
+    band: (a, b) => SIZE_BANDS.indexOf(a.band) - SIZE_BANDS.indexOf(b.band),
+    weight: (a, b) => a.weight - b.weight,
+    companies: (a, b) => a.companies - b.companies,
+  });
 
   return (
     <div className="stack">
-      <div className="bar bar--tall" role="img" aria-label={ariaSummary(split)}>
-        {split.rows.map((row) => (
-          <span
-            key={row.band}
-            className={`bar__seg ${SIZE_BAND_SEGMENT[row.band]}`}
-            style={{
-              width: `${split.placed > 0 ? (Math.max(0, row.weight) / split.placed) * 100 : 0}%`,
-            }}
-          />
-        ))}
-      </div>
+      <StackedBar
+        description={ariaSummary(split)}
+        segments={split.rows.map((row) => ({
+          key: row.band,
+          weight: row.weight,
+          className: SIZE_BAND_SEGMENT[row.band],
+        }))}
+        total={split.placed}
+        link={link}
+      />
 
-      <SizeLegend labels={sizes.band_labels} />
+      <LinkedLegend
+        label="Company size bands"
+        items={SIZE_BANDS.map((band) => ({
+          key: band,
+          label: sizes.band_labels[band],
+          swatch: SIZE_BAND_SEGMENT[band],
+        }))}
+        link={link}
+      />
+
+      <Readout>
+        {lit
+          ? `${lit.label}: ${formatShare(lit.weight)} (${formatCount(lit.companies)} ${lit.companies === 1 ? "company" : "companies"})`
+          : "Select a band to light it in the bar and in the table."}
+      </Readout>
 
       {split.unplaced > 0.0005 ? (
         <p className="small muted">
@@ -93,20 +110,21 @@ export function PortfolioSizeSplit({
           </caption>
           <thead>
             <tr>
-              <th scope="col">Band</th>
-              <th scope="col" className="num">
-                Weight
-              </th>
-              <th scope="col" className="num">
-                Companies
-              </th>
+              <SortHead label="Band" column="band" sort={sort} />
+              <SortHead label="Weight" column="weight" sort={sort} numeric />
+              <SortHead label="Companies" column="companies" sort={sort} numeric />
               <th scope="col" aria-label="Share" />
             </tr>
           </thead>
           <tbody>
-            {split.rows.map((row) => (
-              <tr key={row.band}>
-                <th scope="row">{row.label}</th>
+            {rows.map((row) => (
+              <tr key={row.band} {...linkedRow(link, row.band)}>
+                <th scope="row">
+                  <RowKey>
+                    <Swatch className={SIZE_BAND_SEGMENT[row.band]} />
+                    {row.label}
+                  </RowKey>
+                </th>
                 <td className="num">{formatShare(row.weight)}</td>
                 <td className="num">{formatCount(row.companies)}</td>
                 <td>
