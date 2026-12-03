@@ -199,6 +199,19 @@ describe("resolveEntry", () => {
     });
   });
 
+  it("does not promise to keep a class on a page that drops it", async () => {
+    lookup.resolveAlias.mockResolvedValue("VOO");
+    const page = { ...ctx, keepsClass: false };
+    await expect(resolveEntry("VFIAX", page)).resolves.toMatchObject({
+      ok: true,
+      body: "VFIAX is a share class of VOO, so the holdings are the same. The fee shown is the one stated for VOO; VFIAX can charge a different one.",
+    });
+    await expect(resolveEntry("VFINX", page, ["VOO"])).resolves.toMatchObject({
+      ok: false,
+      body: "One row per fund. A comparison does not keep a share class, so the fee shown is the one stated for VOO.",
+    });
+  });
+
   it("carries no class when the published ticker itself is typed", async () => {
     const decision = await resolveEntry("VOO", ctx);
     expect(decision).toMatchObject({ ok: true, kind: "fund", key: "VOO" });

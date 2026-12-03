@@ -131,24 +131,31 @@
   justify-content: flex-end;
 }
 
-/* One scale for both bars: the label column is a fixed width and the bar column
- * takes the rest, so Mix A's 60% and Mix B's 60% are the same length. */
+/* One scale for both bars: the label column is a fixed track and the bar column takes
+ * the rest, so Mix A's 60% and Mix B's 60% are the same length. */
 .bars {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
 
-.barRow {
+.barRow,
+.scaleRow {
   display: grid;
-  grid-template-columns: 4rem minmax(0, 1fr);
-  align-items: center;
+  grid-template-columns: minmax(4.5rem, 6.5rem) minmax(0, 1fr);
   gap: var(--space-2);
+}
+
+.barRow {
+  align-items: center;
 }
 
 .barLabel {
   font-size: var(--text-12);
   color: var(--graphite);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .barScale {
@@ -157,12 +164,6 @@
   font-size: var(--text-12);
   color: var(--graphite);
   font-variant-numeric: tabular-nums lining-nums;
-}
-
-.scaleRow {
-  display: grid;
-  grid-template-columns: 4rem minmax(0, 1fr);
-  gap: var(--space-2);
 }
 
 /* A block, not a flex column: the table should take the panel's full width while
@@ -196,4 +197,376 @@
 .copyStatus {
   font-size: var(--text-12);
   color: var(--graphite);
+}
+
+/* ------------------------------------------------------------------------- */
+/* The comparison: mix bar, differences, panels, footprint, blend, scorecard */
+/* ------------------------------------------------------------------------- */
+
+.mixBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+}
+
+.mixSides {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  font-size: var(--text-14);
+}
+
+.mixSide {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4em;
+  min-width: 0;
+}
+
+.dot {
+  display: inline-block;
+  flex: none;
+  align-self: center;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 999px;
+}
+
+/* One surface cut into tiles by hairlines. Tiles stretch to fill a row, so three of
+ * them never leave a hole where a fourth would sit. */
+.differences {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  list-style: none;
+  overflow: hidden;
+  background: var(--rule);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+}
+
+.difference {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: var(--space-3);
+  background: var(--surface);
+}
+
+.differenceValue {
+  font-size: var(--text-20);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.statLabel {
+  font-size: var(--text-12);
+  color: var(--graphite);
+}
+
+/* Markets beside company size from a wide screen; one after the other below it. */
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.pair > * {
+  min-width: 0;
+}
+
+/* A lone panel (no size data yet) takes the whole row. */
+.pair > :only-child {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 60rem) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.panelHeadGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.disclosure {
+  border-top: 1px solid var(--rule);
+  padding-top: var(--space-2);
+}
+
+.disclosure > summary {
+  cursor: pointer;
+  font-size: var(--text-12);
+  color: var(--graphite);
+}
+
+.disclosureBody {
+  padding-top: var(--space-3);
+}
+
+.holdingsPanel {
+  padding: var(--space-3) var(--space-4);
+}
+
+.holdingsPanel > summary {
+  cursor: pointer;
+  font-size: var(--text-14);
+  font-weight: 500;
+}
+
+.matrix th,
+.matrix td {
+  padding-inline: var(--space-2);
+}
+
+.matrixTotal {
+  border-left: 1px solid var(--rule);
+  font-weight: 600;
+}
+
+/* Blend lab */
+
+.blendControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.blendSliderWrap {
+  display: flex;
+  flex: 1 1 16rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.blendSlider {
+  flex: 1 1 10rem;
+  min-width: 0;
+  accent-color: var(--ink);
+}
+
+.blendBars {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+@media (min-width: 54rem) {
+  .blendBars {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+/* Ruled columns rather than cards: they already sit inside the panel. */
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--rule);
+  min-width: 0;
+}
+
+.stat > * {
+  margin: 0;
+}
+
+.statValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  font-size: var(--text-28);
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.statNote {
+  font-size: var(--text-12);
+  color: var(--graphite);
+}
+
+.riskDot {
+  flex: none;
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 999px;
+}
+
+.riskDot[data-band="very-concentrated"] {
+  background: var(--band-1);
+}
+
+.riskDot[data-band="concentrated"] {
+  background: var(--band-2);
+}
+
+.riskDot[data-band="moderate"] {
+  background: var(--band-3);
+}
+
+.riskDot[data-band="diversified"] {
+  background: var(--band-4);
+}
+
+.riskDot[data-band="broadly-diversified"] {
+  background: var(--band-5);
+}
+
+/* Concentration curve */
+
+.curve {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.curvePlot {
+  position: relative;
+  min-height: 12.5rem;
+}
+
+.curveSvg {
+  display: block;
+  max-width: 100%;
+  font-family: var(--font-sans);
+}
+
+.curveSvg:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.curveGrid {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+
+.curveAxis {
+  stroke: var(--rule-strong);
+  stroke-width: 1;
+}
+
+.curveTick {
+  fill: var(--graphite);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.curveHalf {
+  stroke: var(--graphite);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.curveGap {
+  fill: color-mix(in oklch, var(--graphite) 11%, transparent);
+}
+
+.curveA,
+.curveB,
+.curveBlend {
+  fill: none;
+  stroke-width: 2.25;
+}
+
+.curveA {
+  stroke: var(--fund-1);
+}
+
+.curveB {
+  stroke: var(--fund-2);
+}
+
+/* Dashed as well as ink, so the blend is not told apart by hue alone. */
+.curveBlend {
+  stroke: var(--ink);
+  stroke-dasharray: 5 3;
+}
+
+.curveCrosshair {
+  stroke: var(--graphite);
+  stroke-width: 1;
+}
+
+.curveTooltip {
+  position: absolute;
+  z-index: 5;
+  min-width: 10rem;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums lining-nums;
+  pointer-events: none;
+}
+
+/* Scorecard */
+
+.scoreGroup th {
+  padding-top: var(--space-4);
+  background: var(--wash);
+  color: var(--graphite);
+  font-size: var(--text-12);
+  font-weight: 600;
+}
+
+.withDot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35em;
+}
+
+.blendCell {
+  border-left: 1px solid var(--rule);
+}
+
+/* Three rows of words and figures: let the words wrap on a phone instead of scrolling. */
+.anatomy th,
+.anatomy td {
+  white-space: normal;
+}
+
+/* Figures wrap in the two prose-like cells, so the table fits before it scrolls. */
+.scorecard td {
+  white-space: normal;
+}
+
+@media (max-width: 32rem) {
+  .compact th,
+  .compact td {
+    padding-inline: var(--space-1);
+    font-size: var(--text-12);
+  }
 }

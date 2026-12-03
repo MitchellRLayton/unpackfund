@@ -127,6 +127,12 @@ export interface EntryContext {
   /** Whether cash may be added here (Compare: no — a comparison is between funds). */
   allowCash?: boolean;
   /**
+   * Whether the page stores the share class the visitor typed. Compare does not — its
+   * link carries tickers only — so the fee it shows is the published ticker's own, and
+   * the sentence about a typed class has to say that instead.
+   */
+  keepsClass?: boolean;
+  /**
    * Names of the two sides for the refusal copy, e.g. `"Portfolio A"`. Compare passes
    * its column label; the builder passes nothing and gets "this list".
    */
@@ -213,12 +219,15 @@ export async function resolveEntry(
   if (published && ctx.catalog.includes(published)) {
     if (present.includes(published)) {
       // The row is the fund, not the class: the visitor typed another class of a fund that is
-      // already here, and the row keeps the class it was entered as (and so its fee).
+      // already here, and a page that keeps classes keeps the first one (and so its fee).
       return {
         ok: false,
         tone: "info",
         title: `${ticker} is a share class of ${published}, which is already in ${where}`,
-        body: "One row per fund: the row keeps the class it was entered as. Set its amount instead of adding it twice.",
+        body:
+          ctx.keepsClass === false
+            ? `One row per fund. A comparison does not keep a share class, so the fee shown is the one stated for ${published}.`
+            : "One row per fund: the row keeps the class it was entered as. Set its amount instead of adding it twice.",
       };
     }
     return {
@@ -228,7 +237,10 @@ export async function resolveEntry(
       label: published,
       // The class is kept: the holdings are the series', but a fee is the class's.
       cls: ticker,
-      body: `${ticker} is a share class of ${published}, so the holdings are the same.`,
+      body:
+        ctx.keepsClass === false
+          ? `${ticker} is a share class of ${published}, so the holdings are the same. The fee shown is the one stated for ${published}; ${ticker} can charge a different one.`
+          : `${ticker} is a share class of ${published}, so the holdings are the same.`,
     };
   }
 

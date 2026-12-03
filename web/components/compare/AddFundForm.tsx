@@ -96,6 +96,7 @@ export function AddFundForm({
         release,
         allowSecurities: false,
         allowCash: false,
+        keepsClass: false,
         where: label,
       },
       present,
