@@ -216,6 +216,53 @@ describe("the blend", () => {
   });
 });
 
+describe("fees on a comparison", () => {
+  afterEach(() => h.documents.clear());
+
+  const NOTE = /A comparison does not keep a share class/;
+
+  it("says nothing about classes when no document carries a fee", () => {
+    h.documents.clear();
+    whole();
+    render(<CompareSurface />);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("says whose fee is shown, beside how much of each mix it covers", () => {
+    for (const [ticker, net] of [
+      ["AAA", 0.001],
+      ["BBB", 0.005],
+    ] as const) {
+      h.documents.set(ticker, {
+        ...fundDocument(ticker),
+        fees: {
+          classes: {
+            [ticker]: {
+              class_id: null,
+              total: net,
+              net,
+              waiver: null,
+              basis: "stated-net",
+              prospectus_date: "2026-04-01",
+              filed_at: "2026-04-01",
+              form: "497K",
+              source_url: "https://www.sec.gov/",
+            },
+          },
+        },
+      } satisfies FundDocument);
+    }
+    whole();
+    render(<CompareSurface />);
+
+    expect(screen.getByText(NOTE)).toBeTruthy();
+    // 0.10 − 0.50 = −0.40; each mix is one fund with a stated fee.
+    expect(
+      screen.getByText("Diff -0.40% · known for 100.0% vs 100.0% of fund weight"),
+    ).toBeTruthy();
+  });
+});
+
 describe("the empty page", () => {
   it("loads an example comparison into the link", () => {
     render(<CompareSurface />);

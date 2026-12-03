@@ -28,6 +28,7 @@ import { documentsCarryFees, portfolioFee, type PortfolioFee } from "@/lib/fees"
 import {
   formatCount,
   formatFeeAverage,
+  formatKnownShare,
   formatPct1,
   formatSignedDelta,
 } from "@/lib/format";
@@ -581,14 +582,17 @@ function highlightsOf(
       detail: `${a.label} ${formatCount(Math.round(a.effective.core))} vs ${b.label} ${formatCount(Math.round(b.effective.core))}`,
     });
   }
-  const feeA = a.fee?.average ?? null;
-  const feeB = b.fee?.average ?? null;
-  if (feeA !== null && feeB !== null && feeDelta !== null) {
+  const feeA = a.fee;
+  const feeB = b.fee;
+  if (feeA?.average != null && feeB?.average != null && feeDelta !== null) {
+    // An average never travels without the share of fund weight it describes
+    // (D4, ADR-0030): two equal figures can cover very different amounts of money.
+    const known = `${formatKnownShare(feeA.knownPct)} vs ${formatKnownShare(feeB.knownPct)}`;
     out.push({
       id: "fee",
       label: "Stated annual fee",
-      value: `${formatFeeAverage(feeA)} vs ${formatFeeAverage(feeB)}`,
-      detail: `Diff ${formatSignedDelta(feeDelta)}`,
+      value: `${formatFeeAverage(feeA.average)} vs ${formatFeeAverage(feeB.average)}`,
+      detail: `Diff ${formatSignedDelta(feeDelta)} · known for ${known} of fund weight`,
     });
   }
   return out;

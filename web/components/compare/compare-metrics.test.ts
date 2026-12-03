@@ -319,6 +319,25 @@ describe("buildCompareProfile", () => {
     expect(priceful.feeDelta).toBeCloseTo(-0.004, 12);
   });
 
+  it("prints the share of fund weight each fee average covers", () => {
+    // A: XXX at 0.10% is 66.66% of the mix; NONE states no fee. The average is XXX's
+    // alone, 0.10%, and 66.66% known prints truncated as 66.6%. B: YYY at 0.50%, whole.
+    const { profile: mixed } = compare(
+      [fund("XXX", X.holdings, { fee: 0.001 }), fund("NONE", X.holdings)],
+      [fund("YYY", Y.holdings, { fee: 0.005 })],
+      [
+        { ticker: "XXX", weight_bp: 6666 },
+        { ticker: "NONE", weight_bp: 3334 },
+      ],
+      whole("YYY"),
+    );
+    expect(mixed.highlights.find((item) => item.id === "fee")).toMatchObject({
+      value: "0.10% vs 0.50%",
+      // 0.10 − 0.50 = −0.40.
+      detail: "Diff -0.40% · known for 66.6% vs 100.0% of fund weight",
+    });
+  });
+
   it("states no fee when no document carries one", () => {
     expect(profile.a.fee).toBeNull();
     expect(profile.feeDelta).toBeNull();

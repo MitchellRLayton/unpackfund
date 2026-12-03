@@ -332,6 +332,12 @@ export function StructuralScorecard({
             ))}
           </table>
         </TableScroll>
+        {a.fee || b.fee ? (
+          <p className="small muted">
+            Each fee is the one stated for the ticker shown. A comparison does not keep a
+            share class, and another class of the same fund can charge a different fee.
+          </p>
+        ) : null}
       </div>
     </section>
   );
