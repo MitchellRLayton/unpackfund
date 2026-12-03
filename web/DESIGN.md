@@ -68,7 +68,6 @@ provenance of every number visible without a click.
    table under the chart. A single grey for the whole bar is a defect, not a style: it asks the reader to decode
    position instead of colour and makes two adjacent categories one shape (operator, 2026-11-07: "I don't want this all
    grey, users need to be able to differentiate"). The hue is reinforcement; the printed name and number are the fact.
-   One exception, recorded under _Charts and the size-band ramp_: Company size on `/compare` is one blue.
 
 ## Metadata first, method below the table (operator's instruction, 2026-11-02)
 
