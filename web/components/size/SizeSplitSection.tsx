@@ -4,16 +4,13 @@ import { useMemo } from "react";
 
 import { TableScroll } from "@/components/TableScroll";
 import { formatCount, formatShare } from "@/lib/format";
-import { computeSizeSplit, SIZE_BANDS, type SizeSplit } from "@/lib/size-split";
+import {
+  computeSizeSplit,
+  SIZE_BANDS,
+  SIZE_BAND_SEGMENT,
+  type SizeSplit,
+} from "@/lib/size-split";
 import type { CompanySizes, Ledger, SizeBand } from "@/lib/types";
-
-const BAND_SEGMENT: Record<SizeBand, string> = {
-  giant: "bar__seg--band-giant",
-  large: "bar__seg--band-large",
-  mid: "bar__seg--band-mid",
-  small: "bar__seg--band-small",
-  micro: "bar__seg--band-micro",
-};
 
 const BAND_VAR: Record<SizeBand, string> = {
   giant: "var(--band-giant)",
@@ -32,7 +29,10 @@ function SizeLegend({ labels }: { labels: Record<SizeBand, string> }) {
     <div className="legend">
       {SIZE_BANDS.map((band) => (
         <span key={band} className="legend__item">
-          <span className={`legend__swatch ${BAND_SEGMENT[band]}`} aria-hidden="true" />
+          <span
+            className={`legend__swatch ${SIZE_BAND_SEGMENT[band]}`}
+            aria-hidden="true"
+          />
           {labels[band]}
         </span>
       ))}
@@ -65,7 +65,7 @@ export function PortfolioSizeSplit({
         {split.rows.map((row) => (
           <span
             key={row.band}
-            className={`bar__seg ${BAND_SEGMENT[row.band]}`}
+            className={`bar__seg ${SIZE_BAND_SEGMENT[row.band]}`}
             style={{
               width: `${split.placed > 0 ? (Math.max(0, row.weight) / split.placed) * 100 : 0}%`,
             }}

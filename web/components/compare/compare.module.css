@@ -616,32 +616,6 @@
   gap: 0.4em;
 }
 
-/* ---- Company size: one blue at five strengths (D-0032) ------------------ */
-
-/* The two palest steps sit under 3:1 on the page, so each carries an outline that does
- * not: a segment's extent has to be findable, whatever its fill. */
-.rampGiant {
-  background: var(--band-giant);
-}
-
-.rampLarge {
-  background: color-mix(in oklch, var(--band-giant) 74%, transparent);
-}
-
-.rampMid {
-  background: color-mix(in oklch, var(--band-giant) 50%, transparent);
-}
-
-.rampSmall {
-  background: color-mix(in oklch, var(--band-giant) 28%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--band-giant) 65%, transparent);
-}
-
-.rampMicro {
-  background: color-mix(in oklch, var(--band-giant) 13%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--band-giant) 65%, transparent);
-}
-
 /* ---- Overlap anatomy: shared, extra weight, one mix only ---------------- */
 
 .partShared {

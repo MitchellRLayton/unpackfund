@@ -6,6 +6,7 @@
 import type { CountryTier } from "@/lib/country-tier";
 import type { DiversificationBand } from "@/lib/effective-holdings-view";
 import { deltaInkClass, formatPct1, formatSignedDelta, isPpZero } from "@/lib/format";
+import { SIZE_BAND_SEGMENT } from "@/lib/size-split";
 import type { SizeBand } from "@/lib/types";
 
 import styles from "./compare.module.css";
@@ -18,16 +19,11 @@ export const TIER_SEGMENT: Record<CountryTier, string> = {
 };
 
 /**
- * Company size on `/compare` is one blue at five strengths, the largest companies darkest
- * (D-0032, an exception to one hue per category recorded in `web/DESIGN.md`).
+ * Standardized five-hue Company size segment classes from `app/globals.css`
+ * (`--band-giant` … `--band-micro`), shared across `/x`, `/compare`, and `/f/*`
+ * (operator standardized `/compare` back onto the DESIGN.md band palette on 2026-12-03).
  */
-export const BAND_SEGMENT: Record<SizeBand, string> = {
-  giant: styles.rampGiant ?? "",
-  large: styles.rampLarge ?? "",
-  mid: styles.rampMid ?? "",
-  small: styles.rampSmall ?? "",
-  micro: styles.rampMicro ?? "",
-};
+export const BAND_SEGMENT: Record<SizeBand, string> = SIZE_BAND_SEGMENT;
 
 /** Unplaced weight above this is money worth a line; below it, float noise. */
 export const NEGLIGIBLE = 0.00005;
