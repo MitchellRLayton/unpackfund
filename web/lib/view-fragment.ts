@@ -12,6 +12,7 @@
  * Grammar — `~` is the separator because base64url never contains it:
  *
  *   #v3.<payload>                     portfolio, Companies lens (v4 when a fund carries a class)
+ *   #v2.<payload>                     a comparison (v5 when a fund carries a class)
  *   #v3.<payload>~markets             portfolio, Markets lens
  *   #c_<company_id>                   a company page, no portfolio
  *   #c_<company_id>~v3.<payload>      a company page, with "you hold X%"
@@ -39,6 +40,8 @@ export interface ViewState {
 }
 
 const COMPANY_RE = COMPANY_ID_PATTERN;
+/** Every version `fragment.ts` reads. A version missing here opens as "no portfolio". */
+const PORTFOLIO_RE = /^v[1-5]\./;
 
 export function isLens(value: string): value is Lens {
   return (LENSES as readonly string[]).includes(value);
@@ -60,7 +63,7 @@ function parts(hash: string): string[] {
  */
 export function portfolioPart(hash: string): string | null {
   for (const part of parts(hash)) {
-    if (/^v[1234]\./.test(part)) return part;
+    if (PORTFOLIO_RE.test(part)) return part;
   }
   return null;
 }
@@ -91,7 +94,7 @@ export function parseView(hash: string): ViewState {
       state.lens = part;
       continue;
     }
-    if (/^v[1234]\./.test(part)) {
+    if (PORTFOLIO_RE.test(part)) {
       const decoded = decodePortfolio(part);
       if (decoded.ok) {
         state.portfolio = decoded.portfolio;

@@ -219,7 +219,7 @@ describe("the blend", () => {
 describe("fees on a comparison", () => {
   afterEach(() => h.documents.clear());
 
-  const NOTE = /A comparison does not keep a share class/;
+  const NOTE = /Each fee is the one stated for the share class entered/;
 
   it("says nothing about classes when no document carries a fee", () => {
     h.documents.clear();

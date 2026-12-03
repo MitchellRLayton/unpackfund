@@ -63,7 +63,7 @@ export function MixColumn({
   catalogue: Catalogue | null;
   catalogueState: LoadState<Catalogue>;
   onNeedNames: () => void;
-  onAdd: (ticker: string) => void;
+  onAdd: (ticker: string, cls?: string) => void;
   onRemove: (ticker: string) => void;
   onWeight: (ticker: string, weightBp: number) => void;
   onScale: () => void;
@@ -126,6 +126,11 @@ export function MixColumn({
                   <span className={styles.fundName}>
                     {displayName(names.get(entry.ticker) ?? "")}
                   </span>
+                  {/* Its own item, never inside the name: that one is cut with an ellipsis,
+                      and the class typed is what the fee is read for. */}
+                  {entry.cls ? (
+                    <span className={styles.asOf}>Entered as {entry.cls}</span>
+                  ) : null}
                   {asOf ? (
                     <span className={styles.asOf}>{formatDateLong(asOf)}</span>
                   ) : null}

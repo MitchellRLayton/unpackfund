@@ -153,12 +153,16 @@ export function dominantMarkets(
 /* Pairs                                                                     */
 /* ------------------------------------------------------------------------- */
 
-/** The `/compare` link for two funds, each at 100%: the pair on its own, not your mix. */
-export function compareHref(a: string, b: string): string {
-  return `/compare/#${encodeComparison(
-    [{ ticker: a, weight_bp: 10_000 }],
-    [{ ticker: b, weight_bp: 10_000 }],
-  )}`;
+/**
+ * The `/compare` link for two funds, each at 100%: the pair on its own, not your mix. A
+ * fund keeps the class it was entered as, so `/compare` reads the fee this page reads.
+ */
+export function compareHref(a: string, b: string, clsA?: string, clsB?: string): string {
+  const whole = (ticker: string, cls?: string) =>
+    cls === undefined
+      ? { ticker, weight_bp: 10_000 }
+      : { ticker, weight_bp: 10_000, cls };
+  return `/compare/#${encodeComparison([whole(a, clsA)], [whole(b, clsB)])}`;
 }
 
 export interface OverlapPair<Row> {
@@ -191,10 +195,10 @@ export function decoratePairs<Row extends PairRowLike>(input: {
   entries: readonly PortfolioEntry[];
   fundByTicker: ReadonlyMap<string, FundDocument>;
 }): OverlapPair<Row>[] {
+  const entryOf = (ticker: string): PortfolioEntry | undefined =>
+    input.entries.find((item) => item.kind === "fund" && item.key === ticker);
   const feeOf = (ticker: string): FeeFigure | null => {
-    const entry = input.entries.find(
-      (item) => item.kind === "fund" && item.key === ticker,
-    );
+    const entry = entryOf(ticker);
     return entry ? feeFigure(input.fundByTicker.get(ticker), classOf(entry)) : null;
   };
 
@@ -212,7 +216,7 @@ export function decoratePairs<Row extends PairRowLike>(input: {
       sameMarket: marketA !== null && marketB !== null && marketA.tier === marketB.tier,
       feeA: feeOf(row.a),
       feeB: feeOf(row.b),
-      compareHref: compareHref(row.a, row.b),
+      compareHref: compareHref(row.a, row.b, entryOf(row.a)?.cls, entryOf(row.b)?.cls),
     };
   });
 }

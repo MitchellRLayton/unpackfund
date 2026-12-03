@@ -690,6 +690,12 @@ export const CASH_KEY = "CASH";
 export interface FundWeight {
   ticker: string;
   weight_bp: number;
+  /**
+   * The share class the visitor typed, as on `PortfolioEntry.cls`: `ticker` stays the
+   * published fund every document is read by, and the class is what its fee is read for.
+   * Absent when the visitor typed the published ticker. Never equal to `ticker`.
+   */
+  cls?: string;
 }
 
 /** `Σ weight_bp` for a portfolio whose weights are fully allocated. */

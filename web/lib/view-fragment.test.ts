@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { encodePortfolio } from "./fragment";
+import { encodeComparison, encodePortfolio } from "./fragment";
 import { encodeView, parseView, portfolioPart } from "./view-fragment";
 import type { Portfolio } from "./types";
 
@@ -51,5 +51,20 @@ describe("the portfolio part of a view fragment", () => {
 
   it("still reports a damaged v4 part rather than ignoring it", () => {
     expect(parseView("#v4.not-base64!").problem).toBe("malformed");
+  });
+});
+
+describe("a comparison with share classes, opened outside /compare", () => {
+  it("reads v5 as side A, with its class", () => {
+    const hash = `#${encodeComparison(
+      [{ ticker: "VOO", weight_bp: 10_000, cls: "VFIAX" }],
+      [{ ticker: "VTI", weight_bp: 10_000 }],
+    )}~markets`;
+    expect(hash.startsWith("#v5.")).toBe(true);
+    expect(parseView(hash).portfolio).toEqual({
+      mode: "bp",
+      entries: [{ kind: "fund", key: "VOO", amount: 10_000, cls: "VFIAX" }],
+    });
+    expect(parseView(hash).lens).toBe("markets");
   });
 });

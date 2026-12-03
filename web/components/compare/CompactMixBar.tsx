@@ -7,10 +7,13 @@ import type { FundWeight } from "@/lib/types";
 import styles from "./compare.module.css";
 import { mixLabels } from "./compare-metrics";
 
-/** `VTI 60% + VXUS 40%`, in the order the visitor typed. */
+/** `VTI 60% + VOO as VFIAX 40%`, in the order the visitor typed. */
 function recipe(entries: readonly FundWeight[]): string {
   return entries
-    .map((entry) => `${entry.ticker} ${Number((entry.weight_bp / 100).toFixed(2))}%`)
+    .map(({ ticker, weight_bp, cls }) => {
+      const name = cls ? `${ticker} as ${cls}` : ticker;
+      return `${name} ${Number((weight_bp / 100).toFixed(2))}%`;
+    })
     .join(" + ");
 }
 

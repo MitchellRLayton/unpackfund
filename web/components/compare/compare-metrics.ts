@@ -24,7 +24,7 @@ import {
 } from "@/lib/country-tier";
 import { effectiveHoldings, type EffectiveHoldings } from "@/lib/effective-holdings";
 import { bandFor, type DiversificationBand } from "@/lib/effective-holdings-view";
-import { documentsCarryFees, portfolioFee, type PortfolioFee } from "@/lib/fees";
+import { documentsCarryFees, positionsFee, type PortfolioFee } from "@/lib/fees";
 import {
   formatCount,
   formatFeeAverage,
@@ -32,7 +32,7 @@ import {
   formatPct1,
   formatSignedDelta,
 } from "@/lib/format";
-import { encodePortfolio } from "@/lib/fragment";
+import { encodePortfolio, fundEntries } from "@/lib/fragment";
 import type { Overlap } from "@/lib/overlap";
 import {
   computeSizeSplit,
@@ -211,6 +211,8 @@ export interface BlendResult extends ColumnFacts {
   footprint: BlendFootprint | null;
   /** The blend as a portfolio link: whole basis points, summing to 10,000. */
   xrayHref: string;
+  /** What the link had to give up: a portfolio holds one class per fund. Else `null`. */
+  xrayClassNote: string | null;
 }
 
 /** `VOO` · `VTI + VXUS` · `Mix A (3 funds)`. */
@@ -364,13 +366,25 @@ function documentsOf(
   return documents;
 }
 
+/** The class a comparison's fund is read as: the one typed, else the published ticker. */
+function classTickerOf(entry: FundWeight): string {
+  return entry.cls ?? entry.ticker;
+}
+
+/** The mix's fee, every fund read at the class it was entered as. */
 function feeOf(
-  weights: Record<string, number>,
+  entries: readonly FundWeight[],
   documents: ReadonlyMap<string, FundDocument>,
 ): PortfolioFee | null {
-  return documentsCarryFees(documents.values())
-    ? portfolioFee(weights, {}, documents)
-    : null;
+  if (!documentsCarryFees(documents.values())) return null;
+  return positionsFee(
+    entries.map((entry) => ({
+      fund: entry.ticker,
+      classTicker: classTickerOf(entry),
+      weight: entry.weight_bp / 10_000,
+    })),
+    documents,
+  );
 }
 
 interface SideInput {
@@ -416,7 +430,7 @@ function mixFacts(input: SideInput): MixFacts {
       ? countCountries(split.countries.map((country) => country.weight))
       : null,
     ...sizeFigures(sizes ? computeSizeSplit(ledger, sizes) : null),
-    fee: feeOf(weights, input.documents),
+    fee: feeOf(input.entries, input.documents),
     equityShare: equityShareOf(funds, weights),
     coverage: ledger.metrics.resolved_weight,
     oldest: oldestOf(held.map((fund) => fund.as_of)),
@@ -775,23 +789,97 @@ function blendFootprint(
   return { cells, rowTotals, colTotals, placed, maxCell };
 }
 
-/** The blend's fund weights, `α·A + β·B`, in basis points before rounding. */
+/**
+ * The blend's holdings, `α·A + β·B`, in basis points before rounding: one row for each
+ * share class of a fund, Mix A's rows first.
+ */
 function blendedFunds(
   entriesA: readonly FundWeight[],
   entriesB: readonly FundWeight[],
   alpha: number,
   beta: number,
 ): FundWeight[] {
-  const combined = new Map<string, number>();
+  const combined = new Map<string, FundWeight>();
   const add = (entries: readonly FundWeight[], share: number) => {
     for (const entry of entries) {
       const part = entry.weight_bp * share;
-      if (part > 0) combined.set(entry.ticker, (combined.get(entry.ticker) ?? 0) + part);
+      if (!(part > 0)) continue;
+      const key = `${entry.ticker}:${classTickerOf(entry)}`;
+      const row = combined.get(key);
+      if (row) row.weight_bp += part;
+      else combined.set(key, { ...entry, weight_bp: part });
     }
   };
   add(entriesA, alpha);
   add(entriesB, beta);
-  return [...combined].map(([ticker, weight_bp]) => ({ ticker, weight_bp }));
+  return [...combined.values()];
+}
+
+/** A fund the blend holds in two classes, and the one a portfolio link keeps. */
+interface MergedClass {
+  fund: string;
+  kept: string;
+  dropped: string;
+  tie: boolean;
+}
+
+/**
+ * The blend as a portfolio can hold it: one class per fund. Where the two mixes bring two
+ * classes of a fund, the class with more of the blend is kept, Mix A's on a tie (operator,
+ * 2026-12-03). The two shares are compared as whole percents times basis points, so a tie
+ * is exact rather than a matter of float rounding.
+ */
+function oneClassPerFund(
+  rows: readonly FundWeight[],
+  entriesA: readonly FundWeight[],
+  entriesB: readonly FundWeight[],
+  alphaPct: number,
+): { funds: FundWeight[]; merged: MergedClass[] } {
+  const byFund = new Map<string, FundWeight[]>();
+  for (const row of rows) {
+    byFund.set(row.ticker, [...(byFund.get(row.ticker) ?? []), row]);
+  }
+  const bpOf = (entries: readonly FundWeight[], ticker: string) =>
+    entries.find((entry) => entry.ticker === ticker)?.weight_bp ?? 0;
+
+  const merged: MergedClass[] = [];
+  const funds: FundWeight[] = [];
+  for (const [ticker, [first, second]] of byFund) {
+    if (!first) continue;
+    if (!second) {
+      funds.push(first);
+      continue;
+    }
+    // Two rows means one from each mix, and Mix A's was added first.
+    const fromA = alphaPct * bpOf(entriesA, ticker);
+    const fromB = (100 - alphaPct) * bpOf(entriesB, ticker);
+    const [kept, dropped] = fromB > fromA ? [second, first] : [first, second];
+    funds.push({ ...kept, weight_bp: first.weight_bp + second.weight_bp });
+    merged.push({
+      fund: ticker,
+      kept: classTickerOf(kept),
+      dropped: classTickerOf(dropped),
+      tie: fromA === fromB,
+    });
+  }
+  return { funds, merged };
+}
+
+/** The sentence beside the blend's X-Ray link when it could not keep every class. */
+function classNote(merged: readonly MergedClass[], hasFee: boolean): string | null {
+  if (merged.length === 0) return null;
+  const each = merged
+    .map(({ kept, dropped, tie }) => {
+      const why = tie
+        ? "Mix A’s class, at equal shares"
+        : "the larger share of this blend";
+      return `${kept} (${why}) also stands for the money in ${dropped}`;
+    })
+    .join("; ");
+  const consequence = hasFee
+    ? ", so the X-Ray’s fee can differ from the blended fee here"
+    : "";
+  return `A portfolio link holds one class per fund. In this one, ${each}${consequence}.`;
 }
 
 /**
@@ -889,8 +977,12 @@ export function computeBlend(input: {
   const size = sizes ? computeSizeSplit({ rows: companies.map(asRow) }, sizes) : null;
 
   const funds = blendedFunds(input.entriesA, input.entriesB, alpha, beta);
-  const fee = feeOf(fractions(funds), documentsOf(input.fundsA, input.fundsB));
-  const link = scaleToWhole(funds).filter((entry) => entry.weight_bp > 0);
+  const fee = feeOf(funds, documentsOf(input.fundsA, input.fundsB));
+  const held = oneClassPerFund(funds, input.entriesA, input.entriesB, alphaPct);
+  const link = scaleToWhole(held.funds).filter((entry) => entry.weight_bp > 0);
+  const linked = held.merged.filter(({ fund }) =>
+    link.some((entry) => entry.ticker === fund),
+  );
 
   return {
     alphaPct,
@@ -908,14 +1000,8 @@ export function computeBlend(input: {
     overlapWithA,
     overlapWithB,
     footprint: profile.footprint ? blendFootprint(profile.footprint, alpha, beta) : null,
-    xrayHref: `/#${encodePortfolio({
-      mode: "bp",
-      entries: link.map((entry) => ({
-        kind: "fund",
-        key: entry.ticker,
-        amount: entry.weight_bp,
-      })),
-    })}`,
+    xrayHref: `/#${encodePortfolio({ mode: "bp", entries: fundEntries(link) })}`,
+    xrayClassNote: classNote(linked, fee !== null),
   };
 }
 
