@@ -135,8 +135,9 @@ export function useComparison(): Comparison {
         if (item.cls !== undefined && item.cls !== ticker) entry.cls = item.cls;
         next.push(entry);
       }
-      // Every line was a duplicate: there is nothing to write, and a write would still
-      // re-render the page for a change that is not one.
+      // Nothing fits: every line is already on this side, or the side is at its cap. There
+      // is nothing to write, and a write would still re-render the page for a change that
+      // is not one.
       if (next.length === target.length) return 0;
       update(side === "a" ? next : live.a, side === "b" ? next : live.b);
       return next.length - target.length;

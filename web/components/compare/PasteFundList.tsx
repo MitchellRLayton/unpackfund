@@ -175,8 +175,10 @@ export function PasteFundList({
           : written === 0
             ? // Every line resolved, so the only way the store wrote none of them is that
               // this side changed underneath the paste: it filled to its cap, or gained the
-              // fund. Naming the cause it did not observe would be a guess.
-              "Nothing was written: this side changed while the paste was resolving. Check the funds above, then add them again."
+              // fund. Naming the cause it did not observe would be a guess, and so would an
+              // instruction — re-adding is refused in either of those states — so the
+              // sentence says what to look for instead.
+              "Nothing was written: this side changed while the paste was resolving. Check whether a fund is already here, or the list is full."
             : "Check the amounts against your own split before sharing the link.",
     });
   }
