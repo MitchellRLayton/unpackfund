@@ -44,6 +44,8 @@ export interface Comparison {
   balanced: Record<Side, boolean>;
   /** `cls` is the share class typed, when it is not the published ticker itself. */
   add: (side: Side, ticker: string, cls?: string) => void;
+  /** Append an already-resolved list in one write — the paste box's mutator (see below). */
+  append: (side: Side, additions: readonly FundWeight[]) => void;
   remove: (side: Side, ticker: string) => void;
   setWeightBp: (side: Side, ticker: string, weightBp: number) => void;
   equalise: (side: Side) => void;
@@ -89,6 +91,53 @@ export function useComparison(): Comparison {
       update(side === "a" ? weighted : a, side === "b" ? weighted : b);
     },
     [snapshot, update],
+  );
+
+  /**
+   * Append a resolved list in one write — the paste box's mutator.
+   *
+   * A paste resolves its lines one at a time (each may need the release's alias map or a
+   * securities shard), and every `await` is a chance for the other side of the page to
+   * have been edited meanwhile. Reading the **live** store snapshot here, rather than the
+   * render-time `snapshot` this hook closed over, is what makes two pastes into Mix A and
+   * Mix B safe: the second write starts from what the first one wrote, and neither can
+   * put the other's funds back to where they were when the button was pressed.
+   *
+   * The rules are the ones the preview promised:
+   *  - **What was previewed is what is written.** Nothing is re-weighted and nothing is
+   *    normalised to 100%, so a bare `VTI` arrives at 0 bp exactly as its preview line
+   *    said "no weight yet" — the same rule `HoldingsPane.applyPaste` keeps.
+   *  - **One row per fund.** A fund already on this side is skipped, not duplicated.
+   *  - **The cap stops the list**, rather than truncating or silently dropping a weight.
+   *  - **`cls` survives**, so a pasted `VFIAX` keeps the class its fee is read for.
+   */
+  const append = useCallback(
+    (side: Side, additions: readonly FundWeight[]) => {
+      if (additions.length === 0) return;
+      const live = getSnapshot();
+      const target = side === "a" ? live.a : live.b;
+      const seen = new Set(target.map((entry) => entry.ticker));
+      const next = [...target];
+      for (const item of additions) {
+        if (next.length >= MAX_HOLDINGS) break;
+        const ticker = item.ticker.trim().toUpperCase();
+        if (!ticker || seen.has(ticker)) continue;
+        seen.add(ticker);
+        const entry: FundWeight = {
+          ticker,
+          weight_bp: Math.round(
+            Math.max(0, Math.min(FULL_ALLOCATION_BP, item.weight_bp)),
+          ),
+        };
+        if (item.cls !== undefined && item.cls !== ticker) entry.cls = item.cls;
+        next.push(entry);
+      }
+      // Every line was a duplicate: there is nothing to write, and a write would still
+      // push a history entry and a re-render for a page that did not change.
+      if (next.length === target.length) return;
+      update(side === "a" ? next : live.a, side === "b" ? next : live.b);
+    },
+    [update],
   );
 
   const remove = useCallback(
@@ -162,6 +211,7 @@ export function useComparison(): Comparison {
     totalBp: { a: tallyA.total, b: tallyB.total },
     balanced: { a: tallyA.complete, b: tallyB.complete },
     add,
+    append,
     remove,
     setWeightBp,
     equalise,

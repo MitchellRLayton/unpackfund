@@ -15,6 +15,7 @@ import type { LoadState } from "@/lib/use-release";
 import { AddFundForm } from "./AddFundForm";
 import { AmountField } from "./AmountField";
 import styles from "./compare.module.css";
+import { PasteFundList } from "./PasteFundList";
 import { isSplitEvenly } from "./sides";
 
 /**
@@ -42,8 +43,10 @@ export function MixColumn({
   release,
   catalogue,
   catalogueState,
+  tickersState,
   onNeedNames,
   onAdd,
+  onPaste,
   onRemove,
   onWeight,
   onScale,
@@ -62,8 +65,12 @@ export function MixColumn({
   release: LoadState<ReleaseDescriptor>;
   catalogue: Catalogue | null;
   catalogueState: LoadState<Catalogue>;
+  /** The ticker list's own state: the paste box waits for it rather than refusing. */
+  tickersState: LoadState<string[]>;
   onNeedNames: () => void;
   onAdd: (ticker: string, cls?: string) => void;
+  /** One atomic write of a pasted list, resolved against the release already. */
+  onPaste: (additions: FundWeight[]) => void;
   onRemove: (ticker: string) => void;
   onWeight: (ticker: string, weightBp: number) => void;
   onScale: () => void;
@@ -196,6 +203,20 @@ export function MixColumn({
           full={entries.length >= MAX_HOLDINGS}
           onAdd={onAdd}
           onNeedNames={onNeedNames}
+        />
+
+        {/* The Portfolio page's own paste workflow, for this side. It sits below the add
+         * field because it is the same gesture at a larger scale: the field is for one
+         * fund, the box is for the list a visitor already has. */}
+        <PasteFundList
+          label={label}
+          entriesCount={entries.length}
+          present={present}
+          catalog={catalog}
+          release={release}
+          tickersState={tickersState}
+          full={entries.length >= MAX_HOLDINGS}
+          onPaste={onPaste}
         />
       </div>
     </section>

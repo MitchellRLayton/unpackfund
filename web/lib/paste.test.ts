@@ -99,3 +99,48 @@ describe("previewPaste", () => {
     expect(previewCounts(lines)).toEqual({ usable: 2, refused: 1 });
   });
 });
+
+/**
+ * The same syntax on a surface that can hold less: `/compare` takes funds only and has no
+ * dollars toggle. The preview is where a line is refused, so the refusal has to be written
+ * for the page the reader is on — pointing at a toggle that does not exist is a dead end,
+ * and letting cash through to the submit would offer a row the page cannot write.
+ *
+ * The Portfolio's own sentences are pinned above and are not restated here: `PreviewOptions`
+ * defaults to the Portfolio's behaviour, so an omitted option must keep those words exactly.
+ */
+describe("previewPaste on a surface with no dollars and no cash", () => {
+  const compare = { allowCash: false, allowDollars: false } as const;
+
+  it("refuses a dollar line without naming a toggle the page does not have", () => {
+    const lines = previewPaste(parsePaste("VOO $10,000"), "bp", compare);
+    expect(lines[0]?.problem).toContain("percentages only");
+    expect(lines[0]?.problem).toContain("$10,000.00");
+    // The Portfolio's sentence says "switch the toggle to dollars"; this page has no toggle.
+    expect(lines[0]?.problem).not.toContain("toggle");
+    expect(lines[0]?.problem).not.toContain("dollar mode");
+    expect(previewCounts(lines)).toEqual({ usable: 0, refused: 1 });
+  });
+
+  it("refuses a cash line, because a comparison is between funds", () => {
+    const lines = previewPaste(parsePaste("cash 20%"), "bp", compare);
+    expect(lines[0]?.problem).toBe(
+      "Cash cannot be compared: a comparison is between funds.",
+    );
+    expect(previewCounts(lines)).toEqual({ usable: 0, refused: 1 });
+  });
+
+  it("still reads the lines the page can hold", () => {
+    const lines = previewPaste(parsePaste("VOO 60\nVTI 40%"), "bp", compare);
+    expect(lines.map((line) => line.amount)).toEqual([6_000, 4_000]);
+    expect(previewCounts(lines)).toEqual({ usable: 2, refused: 0 });
+  });
+
+  it("keeps the Portfolio's words when an option is omitted", () => {
+    // Same line, two callers: the default must not drift with the Compare copy.
+    const dollars = previewPaste(parsePaste("VXUS $12,000"), "bp");
+    expect(dollars[0]?.problem).toContain("Switch the toggle to dollars to add it.");
+    const cash = previewPaste(parsePaste("cash 20%"), "bp");
+    expect(cash[0]?.problem).toBeUndefined();
+  });
+});

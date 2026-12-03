@@ -161,18 +161,30 @@ export function DeltaCell({ a, b }: { a: number | null; b: number | null }) {
   );
 }
 
-/** A state the page is in, said in words with its icon. */
+/**
+ * A state the page is in, said in words with its icon.
+ *
+ * `role` is opt-in and defaults to no role at all: a Notice rendered as part of the page's
+ * standing answer is read in place, while one that appears *because of an action* (a paste
+ * that was refused) has to be announced — `alert` for a refusal, `status` for a
+ * confirmation. Leaving the default alone keeps every existing caller's markup identical.
+ */
 export function Notice({
   title,
   body,
   tone = "alert",
+  role,
 }: {
   title: string;
   body: string;
   tone?: "alert" | "quiet";
+  role?: "status" | "alert";
 }) {
   return (
-    <div className={tone === "alert" ? "notice notice--alert" : "notice notice--quiet"}>
+    <div
+      className={tone === "alert" ? "notice notice--alert" : "notice notice--quiet"}
+      role={role}
+    >
       <p className="notice__icon" aria-hidden="true">
         {tone === "alert" ? "!" : "·"}
       </p>
