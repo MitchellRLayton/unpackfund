@@ -9,8 +9,8 @@ replace.
 The operator restated the principles on 2026-11-18; they are kept here, short, so a session building any control reads
 them. Colour values are **not** repeated: `app/globals.css` is the only record (a pasted hex table from the first design
 thread is a generation behind it), and later threads superseded three details — the interface and headings now use the
-"cozy modern" faces (Fraunces for headings, Plus Jakarta Sans for the interface, Newsreader for long reading), coral
-`#f18b71` is the favicon's accent and not a UI colour, and the diversification bands are a five-step ramp that is always
+"cozy modern" faces (Fraunces for headings, Plus Jakarta Sans for the interface, Newsreader for long reading), the brand
+identity is the Forest & Emerald Stacked Cascade (`--brand-primary` / `--brand-accent` / `--brand-wordmark`), and the diversification bands are a five-step ramp that is always
 printed with its label.
 
 1. **Answer first:** every view opens with one sentence that includes a number.
@@ -595,7 +595,7 @@ otherwise.
   over a working automatic setting would be a second place to get the theme wrong.
 - [`open`] **Fund-count cap in the builder.** No cap is enforced on day 3; 10–12 funds is the design assumption (plan
   §4.2) and the aggregation is fast enough that a cap would be a product decision, not a technical one.
-- [`open`] **The wordmark, favicon, and social card.** The header wordmark is text. Nothing else is designed.
+- **The wordmark and favicon** use the Forest & Emerald Stacked Cascade mark (`components/shell/BrandMark.tsx`, `app/icon.svg`, `public/favicon.svg`) paired with the geometric sans wordmark. The social card (`public/og.png`) stays calm typographic ink on paper.
 
 ## What is deliberately absent
 
