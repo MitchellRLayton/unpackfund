@@ -1514,7 +1514,12 @@ def render_page(
     # ADR-0032: a fund held partly through total return swaps is shown at its exposure. One
     # substitution at the top, so every section of the page reads the same vector.
     swap_note = _swap_exposure_note(fund)
+    filed = fund
     fund = exposure_view(fund)
+    # The view's rows are worked out (shares plus swaps, by company; per dollar invested for a
+    # leveraged fund, ADR-0033), so no sentence on such a page may call them the rows as filed.
+    exposed = fund is not filed
+    per_dollar = exposed and filed["exposure"].get("basis") == "invested"
     ticker = _esc(fund["ticker"])
     raw_name = fund["name"]
     name = _esc(raw_name)
@@ -1562,7 +1567,10 @@ def render_page(
         largest_name = _esc(largest.get("name") or "unknown")
         largest_weight = pct(largest.get("weight_bp") or 0)
         largest_phrase = "the largest is" if largest.get("company_id") else "the largest position is"
-        if mapped == total_rows:
+        if exposed:
+            companies = _plural(total_rows, "company", "companies")
+            lead = f"{ticker} has exposure to <strong>{companies}</strong>"
+        elif mapped == total_rows:
             lead = f"{ticker} holds <strong>{_plural(total_rows, 'company', 'companies')}</strong>"
         else:
             lead = (
@@ -1570,9 +1578,10 @@ def render_page(
                 f"<strong>{_plural(mapped, 'company', 'companies')}</strong> of them companies we "
                 f"can name"
             )
+        weight_of = "per dollar invested" if per_dollar else "of the fund"
         answer = (
             f'<p class="answer__sentence">{lead}; {largest_phrase} <strong>{largest_name}</strong> '
-            f"at <strong>{largest_weight}</strong> of the fund.</p>"
+            f"at <strong>{largest_weight}</strong> {weight_of}.</p>"
         )
 
     if segments:
@@ -1662,7 +1671,24 @@ def render_page(
         )
     holdings_html = "\n            ".join(holdings_rows)
 
-    if total_rows > len(shown):
+    if exposed:
+        companies = _plural(total_rows, "company", "companies")
+        if total_rows > len(shown):
+            counted = f"The {len(shown)} largest of {companies} counted here, by weight."
+        elif total_rows == 1:
+            counted = "The one company counted here."
+        else:
+            counted = f"Every one of the {companies} counted here, by weight."
+        weight_basis = (
+            "per dollar invested, not a share of any portfolio"
+            if per_dollar
+            else "as a share of the fund, not of any portfolio"
+        )
+        holdings_note = (
+            f"{counted} A weight is the fund's shares and swaps in that company added together, "
+            f"{weight_basis}."
+        )
+    elif total_rows > len(shown):
         holdings_note = (
             f"The {len(shown)} largest of {_plural(total_rows, 'position')}, by the weight the "
             "fund filed. A weight is this company's share of the fund, not of any portfolio."
@@ -1718,11 +1744,16 @@ def render_page(
           none for {ticker} — so none are computed here.</p>
         </div>"""
     else:
+        counted_where = (
+            ", and it is counted in the"
+            if exposed
+            else ": every position here is filed by the fund and counted in the"
+        )
         concentration_html = f"""<div class="notice">
           <p><strong>Concentration figures are withheld.</strong> Only {coverage:.1f}% of this
           fund's weight maps to a company we can identify, and below 60% a concentration number
           computed from the mapped part would describe our mapping rather than the fund. The gap
-          is ours, not the fund's: every position here is filed by the fund and counted in the
+          is ours, not the fund's{counted_where}
           coverage meter below.</p>
         </div>"""
 
@@ -1745,11 +1776,18 @@ def render_page(
           draw.</p>
         </div>"""
     else:
+        placed_weight = (
+            "company weight placed in a market"
+            if exposed
+            else "weight this fund's filing places in a market"
+        )
+        # The swaps are derivatives, and on an exposure view they are inside the bar.
+        left_out = "Treasury bills and cash" if exposed else "Cash and derivatives"
         market_intro = (
-            "Share of the weight this fund's filing places in a market, by tier. Developed and "
+            f"Share of the {placed_weight}, by tier. Developed and "
             f"emerging follow the {TIER_CONVENTION}, as of {TIER_AS_OF}; an offshore holding "
             "domicile such as Bermuda or the Cayman Islands is the United States, because that is "
-            "where its shares trade. Cash and derivatives are outside the bar."
+            f"where its shares trade. {left_out} are outside the bar."
         )
         bars = "\n              ".join(
             f'<span class="bar__seg bar__seg--{TIER_CLASS[segment.key]}" '
@@ -1897,11 +1935,44 @@ def render_page(
 
     raw_title = f"{fund['ticker']} holdings — what {raw_name} owns"
     page_title = _esc(raw_title)
+    counted_companies = _plural(mapped, "company", "companies")
+    if exposed:
+        counted_companies = f"exposure to {counted_companies}"
+    dated = "Total return swaps counted by company, as of" if exposed else "Holdings as of"
     page_description = (
-        f"{fund['ticker']} ({raw_name}): {_plural(mapped, 'company', 'companies')}, "
-        f"{coverage:.1f}% of the fund's weight mapped. Holdings as of {fund['as_of']}, "
+        f"{fund['ticker']} ({raw_name}): {counted_companies}, "
+        f"{coverage:.1f}% of the fund's weight mapped. {dated} {fund['as_of']}, "
         f"filed {fund['filed_at']}, from the fund's own SEC Form N-PORT."
     )
+    # The lede, the table caption and the invitation to open the fund as a portfolio.
+    if exposed:
+        lede = (
+            "The companies this fund is exposed to, worked out from its own quarterly filing "
+            "with the SEC —\n      total return swaps are counted toward the companies they "
+            "reference."
+        )
+        scale = (
+            "Weights are per dollar invested: exposure divided by the fund's leverage of "
+            f"{float(filed['exposure'].get('leverage') or 0):.2f} times."
+            if per_dollar
+            else "Weights are not rescaled, so they may not add to exactly 100%."
+        )
+        caption = (
+            f"Company exposure of {name}, as of {as_of}, worked out from the fund's filing with "
+            f"total return swaps counted by company. {scale}"
+        )
+        opened = "every company counted here,\n      at the same weights"
+    else:
+        lede = (
+            "What this fund owns, according to its own quarterly filing with the SEC —\n      "
+            "every position it filed, at the weight it filed."
+        )
+        caption = (
+            f"Holdings of {name}, as of {as_of}, by the weight the fund\n          filed. "
+            "Weights are the fund's own and are not rescaled, so they may not add to exactly"
+            "\n          100%."
+        )
+        opened = "every company the fund holds,\n      at the fund's own weights"
     raw_url = f"{SITE}/f/{fund['ticker']}/"
     page_url = _esc(raw_url)
     # The shell, from the one nav model both renderers read. The top bar names the section and
@@ -1962,8 +2033,7 @@ def render_page(
         {f'<span class="chip">{wrapper}</span>' if wrapper else ""}
         <span class="chip">{issuer}</span>
       </div>
-      <p class="lede">What this fund owns, according to its own quarterly filing with the SEC —
-      every position it filed, at the weight it filed.</p>
+      <p class="lede">{lede}</p>
     </div>
 
     <section aria-labelledby="answer-heading">
@@ -1979,9 +2049,7 @@ def render_page(
       <p class="muted small doc-note">{holdings_note}</p>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Largest holdings">
         <table class="table">
-          <caption class="small muted">Holdings of {name}, as of {as_of}, by the weight the fund
-          filed. Weights are the fund's own and are not rescaled, so they may not add to exactly
-          100%.{tier_caption}</caption>
+          <caption class="small muted">{caption}{tier_caption}</caption>
           <thead>
             <tr><th scope="col" class="num">#</th><th scope="col">Company</th>
             <th scope="col">Country</th><th scope="col" class="num">Weight</th></tr>
@@ -2037,8 +2105,7 @@ def render_page(
 
     <section aria-labelledby="actions-heading" class="stack stack--tight">
       <h2 id="actions-heading" class="title--sm">Look through this fund</h2>
-      <p class="muted small doc-note">Open it as a 100% portfolio: every company the fund holds,
-      at the fund's own weights, next to anything else you own. The calculation runs in your
+      <p class="muted small doc-note">Open it as a 100% portfolio: {opened}, next to anything else you own. The calculation runs in your
       browser and nothing is saved.</p>
       <div class="row">
           {actions}
