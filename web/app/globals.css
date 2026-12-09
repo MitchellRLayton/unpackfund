@@ -142,8 +142,8 @@
   color-scheme: light dark;
 
   /* ---- Surfaces and ink ------------------------------------------------ */
-  --paper: oklch(97% 0.012 85);
-  --surface: oklch(99% 0.006 85);
+  --paper: oklch(98.42% 0.0034 247.86); /* #F8FAFC subtle page background */
+  --surface: oklch(100% 0 0); /* #FFFFFF light surface */
   --ink: oklch(22% 0.02 260);
   --graphite: oklch(48% 0.01 260);
   /* A rule is graphite at low alpha, so it sits on paper and on surface alike. */
@@ -151,6 +151,12 @@
   --rule-strong: color-mix(in oklch, var(--graphite) 45%, transparent);
   --wash: color-mix(in oklch, var(--graphite) 7%, transparent);
   --wash-strong: color-mix(in oklch, var(--graphite) 13%, transparent);
+
+  /* ---- Brand (Forest & Emerald Stacked Cascade) ------------------------ */
+  --brand-primary: oklch(37.8% 0.073 168.94); /* #064E3B Forest Green */
+  --brand-primary-fg: oklch(100% 0 0); /* #FFFFFF */
+  --brand-accent: oklch(69.59% 0.1491 162.48); /* #10B981 Emerald */
+  --brand-wordmark: oklch(37.8% 0.073 168.94); /* #064E3B */
 
   /* ---- Market tiers: the only hues with meaning ------------------------ */
   --tier-us: oklch(50% 0.13 250);
@@ -281,7 +287,7 @@
   --fg: var(--ink);
   --bg: var(--paper);
   --muted: var(--graphite);
-  --accent: var(--tier-us-ink);
+  --accent: var(--brand-primary);
   --accent-soft: var(--wash);
   --warn: var(--tier-dm-ink);
   --warn-soft: var(--wash);
@@ -303,6 +309,11 @@
     --rule-strong: color-mix(in oklch, var(--graphite) 48%, transparent);
     --wash: color-mix(in oklch, var(--graphite) 10%, transparent);
     --wash-strong: color-mix(in oklch, var(--graphite) 18%, transparent);
+
+    --brand-primary: oklch(69.59% 0.1491 162.48); /* #10B981 Emerald */
+    --brand-primary-fg: oklch(17% 0.015 260); /* dark ink on emerald */
+    --brand-accent: oklch(77.29% 0.1535 163.22); /* #34D399 */
+    --brand-wordmark: oklch(98.42% 0.0034 247.86); /* #F8FAFC */
 
     --tier-us: oklch(70% 0.12 250);
     --tier-dm: oklch(84% 0.1 85);
@@ -412,12 +423,11 @@ h6 {
 }
 
 /* The display face outside a heading tag: the answer strip, a summary box's
- * headline, an empty state's title, the wordmark. Same axes as h1–h3, so the
- * warmth is consistent wherever the serif appears. */
+ * headline, an empty state's title. Same axes as h1–h3, so the warmth is
+ * consistent wherever the serif appears. */
 .answer,
 .summary-box__headline,
-.empty__title,
-.wordmark {
+.empty__title {
   font-optical-sizing: auto;
   font-variation-settings:
     "SOFT" 100,
@@ -462,13 +472,13 @@ table {
 }
 
 :focus-visible {
-  outline: 2px solid var(--ink);
+  outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
   border-radius: 2px;
 }
 
 ::selection {
-  background: color-mix(in oklch, var(--tier-us) 28%, transparent);
+  background: color-mix(in oklch, var(--brand-accent) 28%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -721,23 +731,23 @@ h3.subtitle {
 }
 
 .app-sidebar__brand {
-  font-family: var(--font-display);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-sans);
   font-size: var(--text-20);
   font-weight: 600;
   letter-spacing: -0.02em;
+  color: var(--brand-wordmark);
   text-decoration: none;
   white-space: nowrap;
-  font-optical-sizing: auto;
-  font-variation-settings:
-    "SOFT" 100,
-    "WONK" 0;
 }
 
-/* The monogram is the rail's brand; the wordmark is everywhere else. Both are in
- * the markup so the swap is CSS, and the monogram is `aria-hidden` so a screen
- * reader hears "UnpackFund" once. */
-.app-sidebar__brand-mark {
-  display: none;
+.app-sidebar__brand-icon {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  display: block;
 }
 
 .app-sidebar__close {
@@ -1036,11 +1046,6 @@ h3.subtitle {
     display: none;
   }
 
-  .app-shell:not([data-page="portfolio"]) .app-sidebar__brand-mark {
-    display: inline;
-    font-size: var(--text-16);
-  }
-
   .app-shell:not([data-page="portfolio"]) .app-nav__link {
     justify-content: center;
     padding-inline: 0;
@@ -1118,11 +1123,6 @@ h3.subtitle {
   .app-shell[data-nav="collapsed"] .app-sidebar__release,
   .app-shell[data-nav="collapsed"] .app-nav--legal {
     display: none;
-  }
-
-  .app-shell[data-nav="collapsed"] .app-sidebar__brand-mark {
-    display: inline;
-    font-size: var(--text-16);
   }
 
   .app-shell[data-nav="collapsed"] .app-nav__link {
@@ -1323,14 +1323,14 @@ h3.subtitle {
  * assistive technology reads, and now what the eye reads too). */
 .btn--primary,
 .btn[aria-pressed="true"] {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+  color: var(--brand-primary-fg);
 }
 
 .btn--primary:hover,
 .btn[aria-pressed="true"]:hover {
-  background: color-mix(in oklch, var(--ink) 88%, var(--paper));
+  background: color-mix(in oklch, var(--brand-primary) 88%, var(--brand-primary-fg));
 }
 
 .btn--primary:disabled,
@@ -2288,7 +2288,7 @@ tr[data-direct="true"]:hover {
 }
 
 .notice--accent {
-  border-left-color: var(--tier-us);
+  border-left-color: var(--brand-primary);
 }
 
 .notice__icon {

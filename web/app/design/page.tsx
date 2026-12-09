@@ -24,6 +24,12 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
+const BRAND = [
+  ["--brand-primary", "primary (forest / emerald)"],
+  ["--brand-accent", "emerald accent"],
+  ["--brand-wordmark", "wordmark ink"],
+] as const;
+
 const SURFACES = [
   ["--paper", "page background"],
   ["--surface", "raised panel"],
@@ -72,6 +78,27 @@ export default function DesignPage() {
           OKLCH, with a dark scheme that swaps lightness rather than hue. The two rows are
           the page&apos;s structural colours and the ones that carry meaning.
         </p>
+
+        <div className="panel">
+          <div className="panel__head">
+            <h3 className="panel__title">Brand</h3>
+          </div>
+          <div className="panel__body">
+            <div className="swatches">
+              {BRAND.map(([token, label]) => (
+                <div key={token} className="swatch">
+                  <span
+                    className="swatch__chip"
+                    style={{ background: `var(${token})` }}
+                    aria-hidden="true"
+                  />
+                  <span className="mono tiny">{token}</span>
+                  <span className="tiny muted">{label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
 
         <div className="panel">
           <div className="panel__head">
