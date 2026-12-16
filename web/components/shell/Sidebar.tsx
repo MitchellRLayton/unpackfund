@@ -45,20 +45,29 @@ const FOLD_ICON = {
 };
 
 /** A cross-page fragment link must preserve the portfolio the visitor already has. */
+function atOwnPage(item: NavItem, pathname: string | null): boolean {
+  if (!pathname) return false;
+  const path =
+    pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  const href =
+    item.href.length > 1 && item.href.endsWith("/") ? item.href.slice(0, -1) : item.href;
+  return path === href;
+}
+
 function hrefFor(
   item: NavItem,
   snapshot: FragmentSnapshot,
   pathname: string | null,
 ): string {
   if (!snapshot.ready || snapshot.portfolio.entries.length === 0) return item.href;
-  if (item.id === "compare" && !matches(item, pathname)) {
+  if (item.id === "compare" && !atOwnPage(item, pathname)) {
     const funds = fundWeights(snapshot.portfolio);
     return funds.length > 0 ? `/compare/#${encodeComparison(funds, [])}` : item.href;
   }
-  if (item.id === "portfolio" && !matches(item, pathname)) {
+  if (item.id === "portfolio" && !atOwnPage(item, pathname)) {
     return `/#${encodeView({ portfolio: snapshot.portfolio, lens: snapshot.lens })}`;
   }
-  if (item.id === "companies" && !matches(item, pathname)) {
+  if (item.id === "companies" && !atOwnPage(item, pathname)) {
     return `/c/#${encodePortfolio(snapshot.portfolio)}`;
   }
   return item.href;

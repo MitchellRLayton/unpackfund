@@ -115,6 +115,22 @@ describe("fragment navigation", () => {
     );
   });
 
+  it("keeps the portfolio in Portfolio while on the X-Ray route", async () => {
+    vi.resetModules();
+    window.history.replaceState(null, "", `/#${encodePortfolio(PORTFOLIO)}`);
+    mocks.pathname = "/x/";
+    const { Sidebar } = await import("./Sidebar");
+    const { container } = render(<Sidebar />);
+    const href = (label: string) =>
+      container.querySelector(`a[aria-label="${label}"]`)?.getAttribute("href");
+
+    // /x/ is in Portfolio's nav section but is not Portfolio's destination; clicking
+    // Portfolio navigates to /, so the link must carry the portfolio there.
+    expect(href("Portfolio")).toBe(
+      `/#${encodeView({ portfolio: PORTFOLIO, lens: "companies" })}`,
+    );
+  });
+
   it("opens a company search hit with the portfolio in the fragment", async () => {
     vi.resetModules();
     window.history.replaceState(null, "", `/#${encodePortfolio(PORTFOLIO)}`);
