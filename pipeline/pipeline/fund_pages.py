@@ -672,7 +672,13 @@ SIZE_LINES_SENTENCE_LEGACY = (
 )
 
 
-def _size_section(fund: dict, table: dict | None) -> str:
+def _size_section(
+    fund: dict,
+    table: dict | None,
+    *,
+    exposed: bool = False,
+    per_dollar: bool = False,
+) -> str:
     """The size-class block: a computed bar, or the coverage callout plus mandate inference.
 
     Two products in one section, and which one a fund gets is a measured question:
@@ -695,11 +701,17 @@ def _size_section(fund: dict, table: dict | None) -> str:
     if not table:
         return ""
     if int(table.get("schema_version") or 1) >= 2:
-        return _size_section_zones(fund, table)
-    return _size_section_dollars(fund, table)
+        return _size_section_zones(fund, table, exposed=exposed, per_dollar=per_dollar)
+    return _size_section_dollars(fund, table, exposed=exposed, per_dollar=per_dollar)
 
 
-def _size_section_zones(fund: dict, table: dict) -> str:
+def _size_section_zones(
+    fund: dict,
+    table: dict,
+    *,
+    exposed: bool = False,
+    per_dollar: bool = False,
+) -> str:
     """The schema-2 renderer: zone percentiles, with the zone mix named."""
     caps = table.get("caps") or {}
     if not caps:
@@ -736,6 +748,24 @@ def _size_section_zones(fund: dict, table: dict) -> str:
     placed_of_equity = 100.0 * placed_bp / equity if equity else 0.0
     placed_of_gross = 100.0 * placed_bp / gross
     label = sizes.label_for(band_bp, placed_bp)
+    if per_dollar:
+        share_of = "per dollar invested"
+        exposure_phrase = "company exposure per dollar invested"
+        size_share_label = "Share per dollar invested"
+        band_share = "each band's share per dollar invested"
+        label_weight = "per dollar invested"
+    elif exposed:
+        share_of = "of company exposure"
+        exposure_phrase = "company exposure"
+        size_share_label = "Share of company exposure"
+        band_share = "each band's share of company exposure"
+        label_weight = "by its share of company exposure"
+    else:
+        share_of = "of the fund"
+        exposure_phrase = "equity weight"
+        size_share_label = "Share of the fund"
+        band_share = "each band's share of\n                the fund's gross weight"
+        label_weight = "by its share of the fund"
 
     mandate = sizes.mandate_for(fund.get("name") or "")
     ranges = sizes.mix_ranges(mandate.key) if mandate is not None else {}
@@ -755,7 +785,7 @@ def _size_section_zones(fund: dict, table: dict) -> str:
     if label:
         attributes += f' data-size-label="{label}"'
 
-    zone_sentence = _zone_mix_sentence(zone_bp, placed_bp, table)
+    zone_sentence = _zone_mix_sentence(zone_bp, placed_bp, table, exposed=exposed)
     ranking_note = _zone_source_sentence(table, zone_keys)
     inference = _inference_notice(mandate, ranges) if inferred else ""
     # The two shares are different quantities (of equity, of the fund) that coincide on a
@@ -764,8 +794,26 @@ def _size_section_zones(fund: dict, table: dict) -> str:
     of_fund = (
         ""
         if round(placed_of_equity, 1) == round(placed_of_gross, 1)
-        else f" ({placed_of_gross:.1f}% of the fund)"
+        else f" ({placed_of_gross:.1f}% {share_of})"
     )
+    if exposed:
+        exposed_weight = (
+            "company exposure per dollar invested"
+            if per_dollar
+            else "weight in company exposure"
+        )
+        exposed_whole = "per dollar invested" if per_dollar else "of company exposure"
+        final_note = (
+            f"Of the {equity / gross * 100:.1f}% of this fund's {exposed_weight}, "
+            f"{placed_of_equity:.1f}% is placed in its zone, which is {placed_of_gross:.1f}% "
+            f"{exposed_whole}."
+        )
+    else:
+        final_note = (
+            f"Of the {equity / gross * 100:.1f}% of this fund in\n"
+            f"            equities, {placed_of_equity:.1f}% is placed in its zone, which is\n"
+            f"            {placed_of_gross:.1f}% of the whole fund."
+        )
 
     if basis == "computed":
         # The bar is drawn from the placed weight, so it is drawn only when that weight is
@@ -779,7 +827,7 @@ def _size_section_zones(fund: dict, table: dict) -> str:
             if band_bp[key]:
                 bars.append(
                     f'<span class="bar__seg bar__seg--band-{key}" style="width:{share:.4f}%" '
-                    f'title="{sizes.BAND_LABELS[key]}: {share:.2f}% of the fund"></span>'
+                    f'title="{sizes.BAND_LABELS[key]}: {share:.2f}% {share_of}"></span>'
                 )
                 legend.append(
                     f'<span class="legend__item"><span class="legend__swatch bar__seg--band-{key}"'
@@ -801,7 +849,7 @@ def _size_section_zones(fund: dict, table: dict) -> str:
             if bp:
                 bars.append(
                     f'<span class="bar__seg bar__seg--{klass}" style="width:{share:.4f}%" '
-                    f'title="{text}: {share:.2f}% of the fund"></span>'
+                    f'title="{text}: {share:.2f}% {share_of}"></span>'
                 )
                 legend.append(
                     f'<span class="legend__item"><span class="legend__swatch bar__seg--{klass}"'
@@ -824,15 +872,20 @@ def _size_section_zones(fund: dict, table: dict) -> str:
             label_html = (
                 f'<p class="size-label"><strong>Asset-weighted size: '
                 f"{_esc(sizes.LABEL_TEXT[label])}.</strong> "
-                '<span class="muted">Every holding weighted by its share of the fund, on '
-                "Morningstar's three-row scale, where giant and large are the top row.</span></p>"
+                f'<span class="muted">'
+                + (
+                    f"Every company weighted {label_weight}, on "
+                    if exposed
+                    else "Every holding weighted by its share of the fund, on "
+                )
+                + "Morningstar's three-row scale, where giant and large are the top row.</span></p>"
             )
         body = f"""<p class="muted small doc-note">Each company is ranked against its own style
         zone — the United States, Canada, Latin America, Europe, Japan, Asia ex-Japan, or
         Australia/New Zealand — and {SIZE_LINES_SENTENCE}. The lines are percentiles, so
         they move with the market instead of going stale; the method is Morningstar's, and
         this page publishes no dollar line because none would stay true.</p>
-            <div class="bar bar--tall" role="img" aria-label="Share of the fund by company size: {spoken}">
+            <div class="bar bar--tall" role="img" aria-label="{size_share_label} by company size: {spoken}">
               {"".join(bars)}
             </div>
             <div class="legend">
@@ -841,26 +894,23 @@ def _size_section_zones(fund: dict, table: dict) -> str:
             {label_html}
             <div class="table-wrap" tabindex="0" role="region" aria-label="Company size bands">
               <table class="table">
-                <caption class="small muted">The bar above, as numbers: each band's share of
-                the fund's gross weight. {zone_sentence} {ranking_note}</caption>
+                <caption class="small muted">The bar above, as numbers: {band_share}. {zone_sentence} {ranking_note}</caption>
                 <thead>
                   <tr><th scope="col">Band</th><th scope="col">Where the company sits</th>
-                  <th scope="col" class="num">Share of the fund</th></tr>
+                  <th scope="col" class="num">{size_share_label}</th></tr>
                 </thead>
                 <tbody>
                   {"".join(table_rows)}
                 </tbody>
               </table>
             </div>
-            <p class="muted small doc-note">Of the {equity / gross * 100:.1f}% of this fund in
-            equities, {placed_of_equity:.1f}% is placed in its zone, which is
-            {placed_of_gross:.1f}% of the whole fund. {_below_index_sentence(below_bp, gross)}
+            <p class="muted small doc-note">{final_note} {_below_index_sentence(below_bp, gross, share_of)}
             {_unplaced_sentence(unplaced_bp, gross, fund)}</p>
             {inference}"""
     else:
         body = f"""<div class="notice notice--quiet">
           <p><strong>No computed size split for this fund.</strong> Only
-          {placed_of_equity:.1f}% of its equity weight could be placed in a style zone
+          {placed_of_equity:.1f}% of its {exposure_phrase} could be placed in a style zone
           {of_fund}, which is below the 80% this page needs before it draws one. {_unplaced_sentence(unplaced_bp, gross, fund)} A bar drawn from the
           remainder would describe our mapping rather than the fund.</p>
         </div>"""
@@ -868,7 +918,7 @@ def _size_section_zones(fund: dict, table: dict) -> str:
         body += f"""
         <p class="muted small doc-note">A company is placed when its country has a style zone
         in this release and the release can identify it: {100.0 - placed_of_equity:.1f}% of this
-        fund's equity weight is neither, and the note above is the whole of that gap — nothing
+        fund's {exposure_phrase} is neither, and the note above is the whole of that gap — nothing
         is estimated to fill it.</p>"""
     return f"""<section aria-labelledby="size-heading" class="stack stack--tight" id="size" {attributes}>
       <h2 id="size-heading" class="title--sm">Company size</h2>
@@ -901,7 +951,9 @@ def _inference_notice(mandate, ranges: dict) -> str:
             </div>"""
 
 
-def _zone_mix_sentence(zone_bp: dict[str, int], placed_bp: int, table: dict) -> str:
+def _zone_mix_sentence(
+    zone_bp: dict[str, int], placed_bp: int, table: dict, *, exposed: bool = False
+) -> str:
     """Name the zones a fund's placed weight sits in, largest first."""
     if placed_bp <= 0 or not zone_bp:
         return ""
@@ -916,7 +968,8 @@ def _zone_mix_sentence(zone_bp: dict[str, int], placed_bp: int, table: dict) -> 
         tail = sum(weight for _, weight in ordered[4:])
         parts.append(f"{rest} smaller zone{'s' if rest > 1 else ''} {100.0 * tail / placed_bp:.1f}%")
     joined = ", ".join(parts[:-1]) + f" and {parts[-1]}" if len(parts) > 1 else parts[0]
-    return f"Its holdings sit in {joined} of that placed weight."
+    subject = "companies" if exposed else "holdings"
+    return f"Its {subject} sit in {joined} of that placed weight."
 
 
 def _zone_source_sentence(table: dict, zone_keys: list[str] | None = None) -> str:
@@ -946,11 +999,11 @@ def _zone_source_sentence(table: dict, zone_keys: list[str] | None = None) -> st
     return f"The rankings are this release's own holdings of {joined}."
 
 
-def _below_index_sentence(below_bp: int, gross: int) -> str:
+def _below_index_sentence(below_bp: int, gross: int, share_of: str = "of the fund") -> str:
     if below_bp <= 0:
         return ""
     return (
-        f"{100.0 * below_bp / gross:.1f}% of the fund is in companies the ranking index does "
+        f"{100.0 * below_bp / gross:.1f}% {share_of} is in companies the ranking index does "
         "not hold, so they have no percentile and are counted in micro — the band the lines "
         "give anything below the index's smallest holding. A company that listed after the "
         "index's report date lands there too."
@@ -966,7 +1019,13 @@ def _unplaced_sentence(unplaced_bp: int, gross: int, fund: dict) -> str:
     )
 
 
-def _size_section_dollars(fund: dict, table: dict) -> str:
+def _size_section_dollars(
+    fund: dict,
+    table: dict,
+    *,
+    exposed: bool = False,
+    per_dollar: bool = False,
+) -> str:
     """The schema-1 renderer: the retired dollar bands, for a release built before schema 2.
 
     Kept deliberately small and unchanged in behaviour: it runs only in the window between
@@ -1012,16 +1071,55 @@ def _size_section_dollars(fund: dict, table: dict) -> str:
     non_equity_bp = gross - equity
     placed_of_equity = 100.0 * placed_bp / equity if equity else 0.0
     placed_of_gross = 100.0 * placed_bp / gross
+    if per_dollar:
+        share_of = "per dollar invested"
+        exposure_phrase = "company exposure per dollar invested"
+        size_share_label = "Share per dollar invested"
+        band_share = "each band's share per dollar invested"
+    elif exposed:
+        share_of = "of company exposure"
+        exposure_phrase = "company exposure"
+        size_share_label = "Share of company exposure"
+        band_share = "each band's share of company exposure"
+    else:
+        share_of = "of the fund"
+        exposure_phrase = "equity weight"
+        size_share_label = "Share of the fund"
+        band_share = "each band's share of the\n          fund's gross weight"
+    if exposed:
+        exposed_weight = (
+            "company exposure per dollar invested"
+            if per_dollar
+            else "weight in company exposure"
+        )
+        exposed_whole = "per dollar invested" if per_dollar else "of company exposure"
+        final_note = (
+            f"Of the {equity / gross * 100:.1f}% of this fund's {exposed_weight}, "
+            f"{placed_of_equity:.1f}% carries a computed size, which is {placed_of_gross:.1f}% "
+            f"{exposed_whole}."
+        )
+    else:
+        final_note = (
+            f"Of the {equity / gross * 100:.1f}% of this fund in\n"
+            f"      equities, {placed_of_equity:.1f}% carries a computed size, which is\n"
+            f"      {placed_of_gross:.1f}% of the whole fund."
+        )
     if placed_of_equity < 80.0:
         reason_text = _size_gap_sentence(
-            unplaced_bp, foreign_bp, unidentified_bp, no_share_bp, gross
+            unplaced_bp,
+            foreign_bp,
+            unidentified_bp,
+            no_share_bp,
+            gross,
+            exposed=exposed,
+            per_dollar=per_dollar,
         )
         return f"""<section aria-labelledby="size-heading" class="stack stack--tight" id="size" data-size-basis="callout">
       <h2 id="size-heading" class="title--sm">Company size</h2>
       <div class="notice notice--quiet">
         <p><strong>No computed size split for this release.</strong> This data release was
         built before the size bands became zone percentiles, and the dollar bands it carried
-        place only {placed_of_equity:.1f}% of this fund's equity weight. {reason_text} The
+        place only {placed_of_equity:.1f}% of this fund's {exposure_phrase}. {reason_text} The
         zone bands arrive with the next data release.</p>
       </div>
     </section>"""
@@ -1036,7 +1134,7 @@ def _size_section_dollars(fund: dict, table: dict) -> str:
         if band_bp.get(key):
             bars.append(
                 f'<span class="bar__seg bar__seg--band-{segment}" style="width:{share:.4f}%" '
-                f'title="{label}: {share:.2f}% of the fund"></span>'
+                f'title="{label}: {share:.2f}% {share_of}"></span>'
             )
             legend.append(
                 f'<span class="legend__item"><span class="legend__swatch bar__seg--band-{segment}"'
@@ -1058,7 +1156,7 @@ def _size_section_dollars(fund: dict, table: dict) -> str:
         if bp:
             bars.append(
                 f'<span class="bar__seg bar__seg--{klass}" style="width:{share:.4f}%" '
-                f'title="{text}: {share:.2f}% of the fund"></span>'
+                f'title="{text}: {share:.2f}% {share_of}"></span>'
             )
             legend.append(
                 f'<span class="legend__item"><span class="legend__swatch bar__seg--{klass}"'
@@ -1079,7 +1177,7 @@ def _size_section_dollars(fund: dict, table: dict) -> str:
       release predates the zone-percentile bands, so the lines are the retired dollar bands —
       {SIZE_LINES_SENTENCE_LEGACY} — and the bar returns as a percentile of each company's
       style zone with the next release.</p>
-      <div class="bar bar--tall" role="img" aria-label="Share of the fund by company size: {", ".join(f"{SIZE_LABELS.get(k, k)} {100.0 * band_bp.get(k, 0) / gross:.2f}%" for k in order if band_bp.get(k))}">
+      <div class="bar bar--tall" role="img" aria-label="{size_share_label} by company size: {", ".join(f"{SIZE_LABELS.get(k, k)} {100.0 * band_bp.get(k, 0) / gross:.2f}%" for k in order if band_bp.get(k))}">
         {"".join(bars)}
       </div>
       <div class="legend">
@@ -1087,26 +1185,36 @@ def _size_section_dollars(fund: dict, table: dict) -> str:
       </div>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Company size bands">
         <table class="table">
-          <caption class="small muted">The bar above, as numbers: each band's share of the
-          fund's gross weight. {_size_gap_sentence(unplaced_bp, foreign_bp, unidentified_bp, no_share_bp, gross)}</caption>
+          <caption class="small muted">The bar above, as numbers: {band_share}. {_size_gap_sentence(unplaced_bp, foreign_bp, unidentified_bp, no_share_bp, gross, exposed=exposed, per_dollar=per_dollar)}</caption>
           <thead>
             <tr><th scope="col">Band</th><th scope="col">Market capitalisation</th>
-            <th scope="col" class="num">Share of the fund</th></tr>
+            <th scope="col" class="num">{size_share_label}</th></tr>
           </thead>
           <tbody>
             {"".join(table_rows)}
           </tbody>
         </table>
       </div>
-      <p class="muted small doc-note">Of the {equity / gross * 100:.1f}% of this fund in
-      equities, {placed_of_equity:.1f}% carries a computed size, which is
-      {placed_of_gross:.1f}% of the whole fund.</p>
+      <p class="muted small doc-note">{final_note}</p>
     </section>"""
 
 
-def _size_gap_sentence(unplaced_bp: int, foreign_bp: int, unidentified_bp: int, no_share_bp: int, gross: int) -> str:
+def _size_gap_sentence(
+    unplaced_bp: int,
+    foreign_bp: int,
+    unidentified_bp: int,
+    no_share_bp: int,
+    gross: int,
+    *,
+    exposed: bool = False,
+    per_dollar: bool = False,
+) -> str:
     if unplaced_bp <= 0:
-        return "Every equity position in this fund carries a computed size."
+        return (
+            "Every company in this exposure carries a computed size."
+            if exposed
+            else "Every equity position in this fund carries a computed size."
+        )
     parts = []
     if foreign_bp:
         parts.append(f"{100.0 * foreign_bp / gross:.1f}% in foreign issuers with no US share count")
@@ -1114,8 +1222,9 @@ def _size_gap_sentence(unplaced_bp: int, foreign_bp: int, unidentified_bp: int, 
         parts.append(f"{100.0 * unidentified_bp / gross:.1f}% in positions we cannot identify")
     if no_share_bp:
         parts.append(f"{100.0 * no_share_bp / gross:.1f}% whose US filings carry no usable share count")
+    share_of = "per dollar invested" if per_dollar else ("of company exposure" if exposed else "of the fund")
     return (
-        f"Not placed: {100.0 * unplaced_bp / gross:.1f}% of the fund — "
+        f"Not placed: {100.0 * unplaced_bp / gross:.1f}% {share_of} — "
         + ", ".join(parts)
         + "."
     )
@@ -1465,20 +1574,30 @@ def _swap_exposure_note(fund: dict) -> str:
         # The total is read from the rows, not asserted: swaps the release could not name stay in
         # the divisor, so a fund with some of them adds up to less than 100% and the page says so.
         shown_bp = sum(int(row.get("weight_bp") or 0) for row in rows)
+        and_shares = " and shares" if direct_bp > 0 else ""
         return (
             '<p class="answer__note">'
             f"This fund is leveraged about <strong>{leverage:.2f} times</strong>: it holds "
-            f"{leverage:.2f} dollars of exposure, through {_plural(placed, 'total return swap')} "
-            "and shares, for each dollar invested. Weights are shown per dollar invested, and the "
+            f"{leverage:.2f} dollars of exposure, through {_plural(placed, 'total return swap')}"
+            f"{and_shares}, for each dollar invested. Weights are shown per dollar invested, and "
+            "the "
             f"ones listed add up to {pct(shown_bp)}."
             + _unplaced_swap_sentence(block)
             + "</p>"
         )
-    parts = [
-        f"Weights include <strong>{_plural(placed, 'total return swap')}</strong>, counted at "
-        f"their notional value: <strong>{pct(direct_bp)}</strong> of the fund is shares and "
-        f"<strong>{pct(swap_bp)}</strong> is exposure through swaps.",
-    ]
+    if direct_bp > 0:
+        exposure_sentence = (
+            f"Weights include <strong>{_plural(placed, 'total return swap')}</strong>, counted at "
+            f"their notional value: <strong>{pct(direct_bp)}</strong> of the fund is shares and "
+            f"<strong>{pct(swap_bp)}</strong> is exposure through swaps."
+        )
+    else:
+        exposure_sentence = (
+            f"Weights include <strong>{_plural(placed, 'total return swap')}</strong>, counted at "
+            f"their notional value: <strong>{pct(swap_bp)}</strong> of the fund is exposure through "
+            "swaps."
+        )
+    parts = [exposure_sentence]
     if collateral:
         parts.append(
             f"A further {pct(collateral)} is Treasury bills and cash that back the swaps, and "
@@ -1514,7 +1633,25 @@ def render_page(
     # ADR-0032: a fund held partly through total return swaps is shown at its exposure. One
     # substitution at the top, so every section of the page reads the same vector.
     swap_note = _swap_exposure_note(fund)
+    filed = fund
     fund = exposure_view(fund)
+    # The view's rows are worked out (shares plus swaps, by company; per dollar invested for a
+    # leveraged fund, ADR-0033), so no sentence on such a page may call them the rows as filed.
+    exposed = fund is not filed
+    per_dollar = exposed and filed["exposure"].get("basis") == "invested"
+    exposure_block = filed.get("exposure") if exposed else None
+    direct_bp_total = (
+        sum(int(row.get("direct_bp") or 0) for row in exposure_block.get("holdings") or [])
+        if exposure_block
+        else 0
+    )
+    swap_rows_unplaced = (
+        int(exposure_block.get("swap_rows_unplaced") or 0) if exposure_block else 0
+    )
+    unplaced_swap_bp = (
+        int(exposure_block.get("unplaced_notional_bp") or 0) if exposure_block else 0
+    )
+    has_unplaced_swaps = swap_rows_unplaced > 0 or unplaced_swap_bp > 0
     ticker = _esc(fund["ticker"])
     raw_name = fund["name"]
     name = _esc(raw_name)
@@ -1562,7 +1699,10 @@ def render_page(
         largest_name = _esc(largest.get("name") or "unknown")
         largest_weight = pct(largest.get("weight_bp") or 0)
         largest_phrase = "the largest is" if largest.get("company_id") else "the largest position is"
-        if mapped == total_rows:
+        if exposed:
+            companies = _plural(total_rows, "company", "companies")
+            lead = f"{ticker} has exposure to <strong>{companies}</strong>"
+        elif mapped == total_rows:
             lead = f"{ticker} holds <strong>{_plural(total_rows, 'company', 'companies')}</strong>"
         else:
             lead = (
@@ -1570,9 +1710,10 @@ def render_page(
                 f"<strong>{_plural(mapped, 'company', 'companies')}</strong> of them companies we "
                 f"can name"
             )
+        weight_of = "per dollar invested" if per_dollar else "of the fund"
         answer = (
             f'<p class="answer__sentence">{lead}; {largest_phrase} <strong>{largest_name}</strong> '
-            f"at <strong>{largest_weight}</strong> of the fund.</p>"
+            f"at <strong>{largest_weight}</strong> {weight_of}.</p>"
         )
 
     if segments:
@@ -1593,10 +1734,20 @@ def render_page(
         # *company* — those differ now that a position with no company can be placed by
         # its own filed country. Naming coverage here made 62.53% read as a share of
         # 96.0% when it is a share of 99.7%.
+        if per_dollar:
+            placed_prefix = (
+                f"<strong>{split.placed_bp / 100:.1f}%</strong> of the fund's exposure per dollar "
+                "invested"
+            )
+        elif exposed:
+            placed_prefix = (
+                f"<strong>{split.placed_bp / 100:.1f}%</strong> of the fund's exposure"
+            )
+        else:
+            placed_prefix = f"<strong>{split.placed_bp / 100:.1f}%</strong> of the fund"
         answer += (
             f'\n        <p class="answer__sentence">Of the '
-            f"<strong>{split.placed_bp / 100:.1f}%</strong> of the fund the release can place in a "
-            f"market, {_join(parts)}.</p>"
+            f"{placed_prefix} the release can place in a market, {_join(parts)}.</p>"
         )
 
     note_parts = [
@@ -1662,7 +1813,28 @@ def render_page(
         )
     holdings_html = "\n            ".join(holdings_rows)
 
-    if total_rows > len(shown):
+    if exposed:
+        companies = _plural(total_rows, "company", "companies")
+        if total_rows > len(shown):
+            counted = f"The {len(shown)} largest of {companies} counted here, by weight."
+        elif total_rows == 1:
+            counted = "The one company counted here."
+        else:
+            counted = f"Every one of the {companies} counted here, by weight."
+        weight_basis = (
+            "per dollar invested, not a share of any portfolio"
+            if per_dollar
+            else "as a share of the fund, not of any portfolio"
+        )
+        shares_phrase = (
+            "the fund's shares and swaps in that company"
+            if direct_bp_total > 0
+            else "the fund's swaps in that company"
+        )
+        holdings_note = (
+            f"{counted} A weight is {shares_phrase} added together, {weight_basis}."
+        )
+    elif total_rows > len(shown):
         holdings_note = (
             f"The {len(shown)} largest of {_plural(total_rows, 'position')}, by the weight the "
             "fund filed. A weight is this company's share of the fund, not of any portfolio."
@@ -1690,7 +1862,31 @@ def render_page(
     # only partly see describes our mapping, so it is the band that decides. A release
     # that publishes no metrics is the second case, and it says so rather than showing
     # three "not disclosed" cards under a heading that promises numbers.
+    uncovered = max(0.0, 100.0 - coverage)
     if band.show_metrics and metrics:
+        if exposed:
+            rest_note = ""
+            if uncovered > 0:
+                rest_note = (
+                    " the rest is swaps we could not count by company and positions outside our "
+                    "mapping"
+                    if has_unplaced_swaps
+                    else " the rest is positions outside our mapping"
+                )
+            metrics_note = (
+                "Concentration is the sum of squared weights — 0 means spread evenly, 1 means all "
+                "in one company. Same-size companies is how many equal-sized companies would be "
+                "spread the same way. Biggest 10 companies is the combined weight of its ten "
+                "largest. All three are computed from the "
+                f"{coverage:.1f}% of this fund's exposure that maps to a company{rest_note}."
+            )
+        else:
+            metrics_note = f"""Concentration is the sum of squared weights — 0 means
+        spread evenly, 1 means all in one company. Same-size companies is how many equal-sized
+        companies would be spread the same way. Biggest 10 companies is the share of the fund
+        held by its ten largest. All three are computed from the {coverage:.1f}% of the fund's
+        weight that maps to a company; the rest is cash, derivatives, and positions outside our
+        mapping."""
         concentration_html = f"""<div class="doc-grid">
           <div class="card">
             <p class="eyebrow">Concentration</p>
@@ -1705,12 +1901,7 @@ def render_page(
             <p class="subtitle doc-value">{ratio(metrics.get("top10_pct"), 2, "%")}</p>
           </div>
         </div>
-        <p class="muted small doc-note">Concentration is the sum of squared weights — 0 means
-        spread evenly, 1 means all in one company. Same-size companies is how many equal-sized
-        companies would be spread the same way. Biggest 10 companies is the share of the fund
-        held by its ten largest. All three are computed from the {coverage:.1f}% of the fund's
-        weight that maps to a company; the rest is cash, derivatives, and positions outside our
-        mapping.</p>"""
+        <p class="muted small doc-note">{metrics_note}</p>"""
     elif band.show_metrics:
         concentration_html = f"""<div class="notice notice--quiet">
           <p><strong>No concentration figures in this release.</strong> Coverage is
@@ -1718,11 +1909,17 @@ def render_page(
           none for {ticker} — so none are computed here.</p>
         </div>"""
     else:
+        counted_where = (
+            ", and it is counted in the"
+            if exposed
+            else ": every position here is filed by the fund and counted in the"
+        )
+        concentration_weight = "exposure" if exposed else "weight"
         concentration_html = f"""<div class="notice">
           <p><strong>Concentration figures are withheld.</strong> Only {coverage:.1f}% of this
-          fund's weight maps to a company we can identify, and below 60% a concentration number
+          fund's {concentration_weight} maps to a company we can identify, and below 60% a concentration number
           computed from the mapped part would describe our mapping rather than the fund. The gap
-          is ours, not the fund's: every position here is filed by the fund and counted in the
+          is ours, not the fund's{counted_where}
           coverage meter below.</p>
         </div>"""
 
@@ -1740,16 +1937,25 @@ def render_page(
         </div>"""
     elif not segments:
         market_intro = ""
-        market_html = """<div class="notice notice--quiet">
-          <p>None of this fund's weight can be placed in a market, so there is no market split to
+        market_weight = "company exposure" if exposed else "weight"
+        market_html = f"""<div class="notice notice--quiet">
+          <p>None of this fund's {market_weight} can be placed in a market, so there is no market split to
           draw.</p>
         </div>"""
     else:
+        if per_dollar:
+            placed_weight = "company weight per dollar invested placed in a market"
+        elif exposed:
+            placed_weight = "company weight placed in a market"
+        else:
+            placed_weight = "weight this fund's filing places in a market"
+        # The swaps are derivatives, and on an exposure view they are inside the bar.
+        left_out = "Treasury bills and cash" if exposed else "Cash and derivatives"
         market_intro = (
-            "Share of the weight this fund's filing places in a market, by tier. Developed and "
+            f"Share of the {placed_weight}, by tier. Developed and "
             f"emerging follow the {TIER_CONVENTION}, as of {TIER_AS_OF}; an offshore holding "
             "domicile such as Bermuda or the Cayman Islands is the United States, because that is "
-            "where its shares trade. Cash and derivatives are outside the bar."
+            f"where its shares trade. {left_out} are outside the bar."
         )
         bars = "\n              ".join(
             f'<span class="bar__seg bar__seg--{TIER_CLASS[segment.key]}" '
@@ -1773,12 +1979,21 @@ def render_page(
         spoken = ", ".join(f"{segment.label} {segment.share:.2f}%" for segment in segments)
         remainder = ""
         if split.unplaced_bp > 0:
-            remainder = (
-                f" A further {pct(split.unplaced_bp)} of the fund is weight the release cannot "
-                f"place in a market — {_plural(split.unplaced_companies, 'company', 'companies')} "
-                "with no country answer, and positions whose filing states none — and it is not "
-                "drawn."
-            )
+            if exposed:
+                share_of_unplaced = "per dollar invested" if per_dollar else "of the fund"
+                remainder = (
+                    f" A further {pct(split.unplaced_bp)} {share_of_unplaced} is weight the "
+                    f"release cannot place in a market — "
+                    f"{_plural(split.unplaced_companies, 'company', 'companies')} with no country "
+                    "answer — and it is not drawn."
+                )
+            else:
+                remainder = (
+                    f" A further {pct(split.unplaced_bp)} of the fund is weight the release cannot "
+                    f"place in a market — {_plural(split.unplaced_companies, 'company', 'companies')} "
+                    "with no country answer, and positions whose filing states none — and it is not "
+                    "drawn."
+                )
         market_html = f"""<div class="bar bar--tall" role="img" aria-label="Share of the placed weight: {spoken}">
               {bars}
             </div>
@@ -1800,22 +2015,50 @@ def render_page(
               </table>
             </div>"""
 
-    uncovered = max(0.0, 100.0 - coverage)
+    coverage_subject = "exposure" if exposed else "weight"
     if band.key == "full":
         band_sentence = (
-            "At least 70% of this fund's weight maps to a company we can name, which is the band "
+            f"At least 70% of this fund's {coverage_subject} maps to a company we can name, which "
+            "is the band "
             "where a concentration figure describes the fund rather than our mapping."
         )
     elif band.key == "partial":
         band_sentence = (
-            "Between 60% and 70% of this fund's weight maps to a company we can name, so the "
+            f"Between 60% and 70% of this fund's {coverage_subject} maps to a company we can name, "
+            "so the "
             "concentration figures above are a floor on what the fund holds rather than its exact "
             "shape."
         )
     else:
         band_sentence = (
-            "Below 60% of this fund's weight maps to a company we can name, so the concentration "
+            f"Below 60% of this fund's {coverage_subject} maps to a company we can name, so the "
+            "concentration "
             "figures are withheld rather than shown small."
+        )
+    if exposed:
+        if uncovered > 0 and has_unplaced_swaps:
+            coverage_tail = (
+                f"The other {uncovered:.1f}% is swaps the release could not count by company and "
+                "positions outside our mapping; cash backing the swaps is left out of these "
+                "figures."
+            )
+        elif uncovered > 0:
+            coverage_tail = (
+                f"The other {uncovered:.1f}% is positions outside our mapping; cash backing the "
+                "swaps is left out of these figures."
+            )
+        elif has_unplaced_swaps:
+            coverage_tail = (
+                "Swaps the release could not count by company stay in the denominator; cash "
+                "backing the swaps is left out of these figures."
+            )
+        else:
+            coverage_tail = "Cash backing the swaps is left out of these figures."
+    else:
+        coverage_tail = (
+            f"The other {uncovered:.1f}% is cash,\n"
+            "        derivatives, and positions our mapping cannot identify. It is counted, not "
+            "hidden."
         )
     coverage_html = f"""<div class="meter" aria-hidden="true">
           <span class="meter__track"><span class="meter__fill"
@@ -1823,9 +2066,8 @@ def render_page(
           <span class="meter__label small muted">Weight mapped to a company — {coverage:.1f}%</span>
         </div>
         <p class="row"><span class="chip chip--{band.key}">{band.chip}</span>
-        <span class="muted small">of this fund's weight maps to a company we can name</span></p>
-        <p class="muted small doc-note">{band_sentence} The other {uncovered:.1f}% is cash,
-        derivatives, and positions our mapping cannot identify. It is counted, not hidden.</p>"""
+        <span class="muted small">of this fund's {coverage_subject} maps to a company we can name</span></p>
+        <p class="muted small doc-note">{band_sentence} {coverage_tail}</p>"""
 
     # The actions the brief asks for, plus the ledger and the directory. Each one is
     # an anchor with a finished `href` computed here, so the page works with
@@ -1890,18 +2132,58 @@ def render_page(
         if source_url
         else "Form N-PORT on SEC EDGAR"
     )
-    size_html = _size_section(fund, size_table)
+    size_html = _size_section(
+        fund, size_table, exposed=exposed, per_dollar=per_dollar
+    )
     fees_html = ("\n    " + _fees_section(fund) + "\n") if fees_read else ""
     footer_source = "Form N-PORT and prospectus filings" if fees_read else "Form N-PORT"
     robots = "" if indexable else '<meta name="robots" content="noindex, follow">\n'
 
-    raw_title = f"{fund['ticker']} holdings — what {raw_name} owns"
+    raw_title = (
+        f"{fund['ticker']} exposure — companies behind {raw_name}"
+        if exposed
+        else f"{fund['ticker']} holdings — what {raw_name} owns"
+    )
     page_title = _esc(raw_title)
+    counted_companies = _plural(mapped, "company", "companies")
+    if exposed:
+        counted_companies = f"exposure to {counted_companies}"
+    dated = "Total return swaps counted by company, as of" if exposed else "Holdings as of"
     page_description = (
-        f"{fund['ticker']} ({raw_name}): {_plural(mapped, 'company', 'companies')}, "
-        f"{coverage:.1f}% of the fund's weight mapped. Holdings as of {fund['as_of']}, "
+        f"{fund['ticker']} ({raw_name}): {counted_companies}, "
+        f"{coverage:.1f}% of the fund's weight mapped. {dated} {fund['as_of']}, "
         f"filed {fund['filed_at']}, from the fund's own SEC Form N-PORT."
     )
+    # The lede, the table caption and the invitation to open the fund as a portfolio.
+    if exposed:
+        counted_where = " where we can name them" if swap_rows_unplaced else ""
+        lede = (
+            "The companies this fund is exposed to, worked out from its own quarterly filing "
+            "with the SEC —\n      total return swaps are counted toward the companies they "
+            f"reference{counted_where}."
+        )
+        scale = (
+            "Weights are per dollar invested: exposure divided by the fund's leverage of "
+            f"{float(filed['exposure'].get('leverage') or 0):.2f} times."
+            if per_dollar
+            else "Weights are not rescaled, so they may not add to exactly 100%."
+        )
+        caption = (
+            f"Company exposure of {name}, as of {as_of}, worked out from the fund's filing with "
+            f"total return swaps counted by company. {scale}"
+        )
+        opened = "every company counted here,\n      at the same weights"
+    else:
+        lede = (
+            "What this fund owns, according to its own quarterly filing with the SEC —\n      "
+            "every position it filed, at the weight it filed."
+        )
+        caption = (
+            f"Holdings of {name}, as of {as_of}, by the weight the fund\n          filed. "
+            "Weights are the fund's own and are not rescaled, so they may not add to exactly"
+            "\n          100%."
+        )
+        opened = "every company the fund holds,\n      at the fund's own weights"
     raw_url = f"{SITE}/f/{fund['ticker']}/"
     page_url = _esc(raw_url)
     # The shell, from the one nav model both renderers read. The top bar names the section and
@@ -1909,7 +2191,7 @@ def render_page(
     model = nav_model()
     shell_sidebar = sidebar(model, release_id)
     jumps = [
-        ("#holdings-heading", "Holdings"),
+        ("#holdings-heading", "Exposures" if exposed else "Holdings"),
         ("#concentration-heading", "Concentration"),
         ("#market-heading", "Markets"),
     ]
@@ -1931,6 +2213,11 @@ def render_page(
         actions_html=topbar_actions,
     )
     social = _social_meta(raw_title, page_description, raw_url)
+    holdings_heading = "Largest exposures" if exposed else "Largest holdings"
+    provenance_date = (
+        "the date these figures describe" if exposed else "the date these holdings describe"
+    )
+    provenance_subject = "These figures" if exposed else "Holdings"
 
     return f"""<!doctype html>
 <html lang="en">
@@ -1962,8 +2249,7 @@ def render_page(
         {f'<span class="chip">{wrapper}</span>' if wrapper else ""}
         <span class="chip">{issuer}</span>
       </div>
-      <p class="lede">What this fund owns, according to its own quarterly filing with the SEC —
-      every position it filed, at the weight it filed.</p>
+      <p class="lede">{lede}</p>
     </div>
 
     <section aria-labelledby="answer-heading">
@@ -1975,13 +2261,11 @@ def render_page(
     </section>
 
     <section aria-labelledby="holdings-heading" class="stack stack--tight">
-      <h2 id="holdings-heading" class="title--sm">Largest holdings</h2>
+      <h2 id="holdings-heading" class="title--sm">{holdings_heading}</h2>
       <p class="muted small doc-note">{holdings_note}</p>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Largest holdings">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="{holdings_heading}">
         <table class="table">
-          <caption class="small muted">Holdings of {name}, as of {as_of}, by the weight the fund
-          filed. Weights are the fund's own and are not rescaled, so they may not add to exactly
-          100%.{tier_caption}</caption>
+          <caption class="small muted">{caption}{tier_caption}</caption>
           <thead>
             <tr><th scope="col" class="num">#</th><th scope="col">Company</th>
             <th scope="col">Country</th><th scope="col" class="num">Weight</th></tr>
@@ -2016,7 +2300,7 @@ def render_page(
         <div class="card">
           <p class="eyebrow">Period end</p>
           <p class="subtitle doc-value">{as_of}</p>
-          <p class="muted tiny">the date these holdings describe</p>
+          <p class="muted tiny">{provenance_date}</p>
         </div>
         <div class="card">
           <p class="eyebrow">Filed with the SEC</p>
@@ -2029,7 +2313,7 @@ def render_page(
           <p class="muted tiny">period end to filing date</p>
         </div>
       </div>
-      <p class="muted small doc-note">The filing is the fund's own: {np_port}. Holdings typically
+      <p class="muted small doc-note">The filing is the fund's own: {np_port}. {provenance_subject} typically
       describe a portfolio 60 to 150 days old and change after the period end, so a position
       listed here may already be gone, and a position the fund bought since is not listed at
       all.</p>
@@ -2037,8 +2321,7 @@ def render_page(
 
     <section aria-labelledby="actions-heading" class="stack stack--tight">
       <h2 id="actions-heading" class="title--sm">Look through this fund</h2>
-      <p class="muted small doc-note">Open it as a 100% portfolio: every company the fund holds,
-      at the fund's own weights, next to anything else you own. The calculation runs in your
+      <p class="muted small doc-note">Open it as a 100% portfolio: {opened}, next to anything else you own. The calculation runs in your
       browser and nothing is saved.</p>
       <div class="row">
           {actions}
