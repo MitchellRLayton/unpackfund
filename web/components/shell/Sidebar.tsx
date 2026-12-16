@@ -21,9 +21,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useSyncExternalStore } from "react";
 
-import { NAV, matches } from "@/lib/nav";
+import { encodeComparison, encodePortfolio, fundWeights } from "@/lib/fragment";
+import {
+  getServerSnapshot,
+  getSnapshot,
+  subscribe,
+  type FragmentSnapshot,
+} from "@/lib/fragment-store";
+import { NAV, matches, type NavItem } from "@/lib/nav";
 import { useKnownRelease } from "@/lib/use-release";
+import { encodeView } from "@/lib/view-fragment";
 
 import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
@@ -35,6 +44,35 @@ const FOLD_ICON = {
   expand: "M9.5 6.5 15 12l-5.5 5.5",
 };
 
+/** A cross-page fragment link must preserve the portfolio the visitor already has. */
+function atOwnPage(item: NavItem, pathname: string | null): boolean {
+  if (!pathname) return false;
+  const path =
+    pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  const href =
+    item.href.length > 1 && item.href.endsWith("/") ? item.href.slice(0, -1) : item.href;
+  return path === href;
+}
+
+function hrefFor(
+  item: NavItem,
+  snapshot: FragmentSnapshot,
+  pathname: string | null,
+): string {
+  if (!snapshot.ready || snapshot.portfolio.entries.length === 0) return item.href;
+  if (item.id === "compare" && !atOwnPage(item, pathname)) {
+    const funds = fundWeights(snapshot.portfolio);
+    return funds.length > 0 ? `/compare/#${encodeComparison(funds, [])}` : item.href;
+  }
+  if (item.id === "portfolio" && !atOwnPage(item, pathname)) {
+    return `/#${encodeView({ portfolio: snapshot.portfolio, lens: snapshot.lens })}`;
+  }
+  if (item.id === "companies" && !atOwnPage(item, pathname)) {
+    return `/c/#${encodePortfolio(snapshot.portfolio)}`;
+  }
+  return item.href;
+}
+
 export function Sidebar({
   collapsed = false,
   onToggle,
@@ -45,6 +83,7 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const release = useKnownRelease();
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   return (
     <aside className="app-sidebar" id="app-nav" popover="auto" aria-label="Site">
@@ -86,22 +125,45 @@ export function Sidebar({
           <div className="app-nav__group" key={group.id}>
             <p className="app-nav__label">{group.label}</p>
             <ul>
-              {group.items.map((item) => (
-                <li key={item.id}>
-                  <Link
-                    className="app-nav__link"
-                    href={item.href}
-                    aria-current={matches(item, pathname) ? "page" : undefined}
-                    // The rail hides the text with `display: none`, which also drops it
-                    // from the accessibility tree; the label keeps the link named.
-                    aria-label={item.label}
-                    title={collapsed ? item.label : undefined}
-                  >
+              {group.items.map((item) => {
+                const href = hrefFor(item, snapshot, pathname);
+                const current = matches(item, pathname) ? "page" : undefined;
+                // The rail hides the text with `display: none`, which also drops it
+                // from the accessibility tree; the label keeps the link named.
+                const label = item.label;
+                const title = collapsed ? item.label : undefined;
+                const content = (
+                  <>
                     {item.icon ? <Icon d={item.icon} className="app-nav__icon" /> : null}
                     <span className="app-nav__text">{item.label}</span>
-                  </Link>
-                </li>
-              ))}
+                  </>
+                );
+                return (
+                  <li key={item.id}>
+                    {href.includes("#") ? (
+                      <a
+                        className="app-nav__link"
+                        href={href}
+                        aria-current={current}
+                        aria-label={label}
+                        title={title}
+                      >
+                        {content}
+                      </a>
+                    ) : (
+                      <Link
+                        className="app-nav__link"
+                        href={href}
+                        aria-current={current}
+                        aria-label={label}
+                        title={title}
+                      >
+                        {content}
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ))}

@@ -19,8 +19,10 @@
  * takes the rail at 64–80rem.
  */
 
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 
+import { sync } from "@/lib/fragment-store";
 import { currentItem } from "@/lib/nav";
 import { useNavCollapsed } from "@/lib/nav-collapse";
 
@@ -31,6 +33,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const page = currentItem(pathname)?.id ?? "none";
   const [navCollapsed, toggleNav] = useNavCollapsed();
+
+  useEffect(() => {
+    sync();
+  }, [pathname]);
 
   return (
     <div

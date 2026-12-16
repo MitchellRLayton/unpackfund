@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { getSnapshot, sync, writeCompany } from "@/lib/fragment-store";
 import { searchAll, type SearchHit } from "@/lib/search";
 import {
   useCatalogue,
@@ -15,6 +16,7 @@ import {
   useKnownRelease,
   useRelease,
 } from "@/lib/use-release";
+import { encodeView } from "@/lib/view-fragment";
 
 export function SearchDialog({
   open,
@@ -63,6 +65,18 @@ export function SearchDialog({
   function go(hit: SearchHit) {
     onOpenChange(false);
     setQuery("");
+    if (hit.kind === "company") {
+      const pathname = window.location.pathname;
+      if (pathname === "/c" || pathname === "/c/") {
+        writeCompany(hit.id, { replace: false });
+        return;
+      }
+      const current = getSnapshot();
+      const portfolio = current.portfolio.entries.length > 0 ? current.portfolio : null;
+      router.push(`/c/#${encodeView({ portfolio, companyId: hit.id })}`);
+      sync();
+      return;
+    }
     router.push(hit.href);
   }
 
