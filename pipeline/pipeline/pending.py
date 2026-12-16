@@ -653,8 +653,10 @@ def write(body: Mapping, release_dir: Path) -> tuple[Path, bytes]:
     return target, payload
 
 
-#: The release object is a handful of rows, so a file this large is a defect, not growth.
-MAX_PENDING_BYTES = 500_000
+#: A bounded ceiling for a growing object. The 2026-12-16 refresh had 1,044 legitimate
+#: pending funds and a 516,255 B file; 1 MB keeps a real gate (>2,000 rows) without
+#: refusing a normal filing season. Operator-approved ADR-0029 amendment, 2026-12-16.
+MAX_PENDING_BYTES = 1_000_000
 
 #: Keys a pending row must not carry: each is a fact no prospectus header states, and a
 #: page reading one would be printing something this module never established.
