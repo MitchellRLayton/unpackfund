@@ -82,6 +82,7 @@ const PROBLEMS: Record<string, string> = {
 const EVENT = "unpackfund:fragment";
 
 let cached: FragmentSnapshot | null = null;
+let cachedHash: string | null = null;
 
 function read(): FragmentSnapshot {
   if (typeof window === "undefined") return UNREAD;
@@ -126,7 +127,12 @@ function read(): FragmentSnapshot {
 }
 
 export function getSnapshot(): FragmentSnapshot {
-  cached ??= read();
+  if (typeof window === "undefined") return UNREAD;
+  const hash = window.location.hash;
+  if (cached === null || cachedHash !== hash) {
+    cached = read();
+    cachedHash = hash;
+  }
   return cached;
 }
 
@@ -137,6 +143,7 @@ export function getServerSnapshot(): FragmentSnapshot {
 export function subscribe(listener: () => void): () => void {
   const refresh = () => {
     cached = null;
+    cachedHash = null;
     listener();
   };
   window.addEventListener("hashchange", refresh);
@@ -147,6 +154,19 @@ export function subscribe(listener: () => void): () => void {
     window.removeEventListener("popstate", refresh);
     window.removeEventListener(EVENT, refresh);
   };
+}
+
+/**
+ * Re-read the URL after a client navigation that wrote history without a fragment
+ * event. App Router pushes a new pathname with `history.pushState`, which fires no
+ * `hashchange`; without this, the cached snapshot keeps describing the old URL.
+ */
+export function sync(): void {
+  if (typeof window === "undefined") return;
+  if (cachedHash === window.location.hash) return;
+  cached = null;
+  cachedHash = null;
+  window.dispatchEvent(new Event(EVENT));
 }
 
 /**
@@ -264,6 +284,7 @@ function commit(
     problem: null,
     ready: true,
   };
+  cachedHash = window.location.hash;
   window.dispatchEvent(new Event(EVENT));
 }
 

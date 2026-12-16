@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 
 import { AppShell } from "@/components/shell/AppShell";
+import { SkipLink } from "@/components/shell/SkipLink";
 import { SiteFooter } from "@/components/shell/SiteFooter";
 import {
   HOME_DESCRIPTION,
@@ -102,9 +103,7 @@ export default function RootLayout({
           type="font/woff2"
           crossOrigin="anonymous"
         />
-        <a className="skip-link" href="#main">
-          Skip to content
-        </a>
+        <SkipLink />
         <AppShell>
           {children}
           <SiteFooter />
