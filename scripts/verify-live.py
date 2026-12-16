@@ -15,6 +15,8 @@ Checks, in order:
   4. handoff      the newest promotion after `deploy-site` existed has a matching
                   `workflow_run` run of `deploy-site`, and it succeeded
   5. routes       the five public routes answer 200
+  6. scripts      no served page loads a script from another host: the build reads the
+                  export, so only a request to the live site sees what the edge adds
 
 Exit code 0 when every check passes or is explicitly skipped; 1 otherwise, with a
 plain-language line for each failure.
@@ -41,10 +43,17 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
 
 UA = "UnpackFund-verify-live/1.0 (+https://unpackfund.com)"
 # The edge refuses Python's default user agent with 403 (cloudflare-workers-r2-deploy §6).
 HEADERS = {"User-Agent": UA, "Accept": "*/*"}
+# Asked for as a page. The edge rewrites only such a response: on 2026-12-03 an injected
+# analytics script was in the HTML with this `Accept` and absent with `*/*`.
+PAGE_HEADERS = {"User-Agent": UA, "Accept": "text/html"}
+# One of each kind of page a visitor reads; a sampled fund page is added at run time.
+SCRIPT_ROUTES = ("/", "/x/", "/compare/", "/funds/", "/about/", "/privacy/", "/methodology/")
 TIMEOUT = 30
 HANDOFF_MAX_AGE = dt.timedelta(hours=30)
 # The page says "99.3% of the fund's weight mapped"; the possessive was added to the
@@ -61,14 +70,14 @@ class Problems(list):
         self.append(msg)
 
 
-def fetch(url: str) -> bytes:
+def fetch(url: str, headers: dict[str, str] = HEADERS) -> bytes:
     if not url.startswith(("https://", "http://")):
         raise RuntimeError(f"refusing non-HTTP(S) URL: {url!r}")
     retry_statuses = {429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
     last: Exception | None = None
     for attempt in range(3):
         try:
-            req = urllib.request.Request(url, headers=HEADERS)
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
                 return resp.read()
         except urllib.error.HTTPError as exc:
@@ -327,6 +336,54 @@ def check_routes(site: str, sample: list[str], problems: Problems) -> None:
         print("ok   routes         " + ", ".join(codes))
 
 
+class _ScriptSources(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.sources: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        src = dict(attrs).get("src") if tag == "script" else None
+        if src:
+            self.sources.append(src.strip())
+
+
+def foreign_scripts(html: str, page_url: str) -> list[str]:
+    """The hosts, other than the page's own, that this HTML loads a script from."""
+    parser = _ScriptSources()
+    parser.feed(html)
+    own = urlsplit(page_url).hostname
+    hosts: list[str] = []
+    for src in parser.sources:
+        parts = urlsplit(urljoin(page_url, src))
+        if parts.scheme in ("http", "https") and parts.hostname != own:
+            if parts.hostname not in hosts:
+                hosts.append(parts.hostname or src)
+    return hosts
+
+
+def check_scripts(site: str, sample: list[str], problems: Problems) -> None:
+    routes = [*SCRIPT_ROUTES, f"/f/{sample[0]}/"]
+    clean = 0
+    for route in routes:
+        url = f"{site}{route}"
+        try:
+            html = fetch(url, PAGE_HEADERS).decode("utf-8", "replace")
+        except RuntimeError as exc:
+            problems.add(f"scripts: {route}: {exc}")
+            continue
+        # An empty or non-HTML answer holds no script tag and must not pass for clean.
+        if "<html" not in html.lower():
+            problems.add(f"scripts: {route} did not answer with an HTML page")
+            continue
+        hosts = foreign_scripts(html, url)
+        if hosts:
+            problems.add(f"scripts: {route} loads a script from {', '.join(hosts)}")
+            continue
+        clean += 1
+    if clean == len(routes):
+        print(f"ok   scripts        {clean} pages, no script from another host")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--site", default=os.environ.get("SITE_HOST", "https://unpackfund.com"))
@@ -356,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         check_handoff(args.repo, problems)
     check_routes(args.site, sample, problems)
+    check_scripts(args.site, sample, problems)
 
     if problems:
         print()

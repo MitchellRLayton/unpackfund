@@ -10,7 +10,7 @@ One line per run, appended to an object in the artifacts bucket (outside every r
 prefix, so publishing a release never touches it):
 
   monitoring/nightly.jsonl      every `refresh`: built, idle (no new filings), or failed
-  monitoring/verify-live.jsonl  every `verify-live`: the five checks, the live release, the verdict
+  monitoring/verify-live.jsonl  every `verify-live`: each check, the live release, the verdict
 
 Append semantics are read-modify-write: read the object, add a line, write it back, keep the
 last `MAX_RECORDS` lines. Both workflows run under a `concurrency` group, so two appends never

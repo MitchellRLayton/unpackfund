@@ -32,6 +32,7 @@ import {
   decodeComparison,
   encodeComparison,
   encodePortfolio,
+  fundEntries,
   fundWeights,
 } from "./fragment";
 import type { FundWeight, Portfolio } from "./types";
@@ -206,9 +207,9 @@ export function writeCompany(
 }
 
 /**
- * Write both comparison sides. A second side with no funds collapses to a v1
- * fragment, so a comparison that only has one side is just a portfolio — one view,
- * one URL shape.
+ * Write both comparison sides. A second side with no funds collapses to a portfolio
+ * fragment (v1, or v4 when a fund carries a class), so a comparison that only has one side
+ * is just a portfolio — one view, one URL shape.
  */
 export function writeComparison(
   a: FundWeight[],
@@ -230,14 +231,7 @@ export function writeComparison(
     sideA.length === 0 && sideB.length === 0 ? "" : `#${encodeComparison(sideA, sideB)}`;
   // `a` is also the ledger's portfolio, in the only form `/compare` can produce:
   // funds at basis points.
-  const portfolio: Portfolio = {
-    mode: "bp",
-    entries: sideA.map((entry) => ({
-      kind: "fund" as const,
-      key: entry.ticker,
-      amount: entry.weight_bp,
-    })),
-  };
+  const portfolio: Portfolio = { mode: "bp", entries: fundEntries(sideA) };
   commit(hash, portfolio, sideB, options, sideA, {
     lens: DEFAULT_LENS,
     companyId: null,

@@ -36,6 +36,7 @@ import { formatCount, formatShare, formatWeightBp } from "@/lib/format";
 import { isCompanyId, type Ledger, type ReleaseDescriptor } from "@/lib/types";
 import { useCatalogue, useCompany } from "@/lib/use-release";
 
+import { SortHead, useColumnSort } from "@/components/charts/SortHead";
 import { InfoTip } from "@/components/feedback/InfoTip";
 import { MARKET_LONG } from "@/components/lenses/lens-math";
 import { useProvider } from "@/components/lenses/provider-preference";
@@ -74,6 +75,12 @@ export function CompanyDetail({
   // The convention the Markets lens shows: one choice, read from the URL.
   const { provider } = useProvider();
   const companyId = rawId !== null && isCompanyId(rawId) ? rawId : null;
+  const sort = useColumnSort<"fund" | "weight">();
+  const resetSort = sort.reset;
+
+  useEffect(() => {
+    resetSort();
+  }, [companyId, resetSort]);
 
   const shard = useCompany(release, companyId);
   // The catalogue is only read once a company is open, and only for the fund names
@@ -117,6 +124,10 @@ export function CompanyDetail({
   const holding = companyId ? holdingLine(ledger, companyId) : null;
   const funds = companyFundRows(shard.data, catalogue.data);
   const shown = funds.slice(0, FUND_ROW_LIMIT);
+  const orderedFunds = sort.order(shown, {
+    fund: (a, b) => a.name.localeCompare(b.name) || a.ticker.localeCompare(b.ticker),
+    weight: (a, b) => a.weightBp - b.weightBp || a.ticker.localeCompare(b.ticker),
+  });
 
   return (
     <dialog
@@ -250,18 +261,23 @@ export function CompanyDetail({
                       </caption>
                       <thead>
                         <tr>
-                          <th scope="col">Fund</th>
-                          <th scope="col" className="num">
-                            Weight in fund
-                            <InfoTip label="Weight in fund">
-                              How much of the fund this company is. Not how much of the
-                              company the fund owns.
-                            </InfoTip>
-                          </th>
+                          <SortHead label="Fund" column="fund" sort={sort} />
+                          <SortHead
+                            label="Weight in fund"
+                            column="weight"
+                            sort={sort}
+                            numeric
+                            tip={
+                              <InfoTip label="Weight in fund">
+                                How much of the fund this company is. Not how much of the
+                                company the fund owns.
+                              </InfoTip>
+                            }
+                          />
                         </tr>
                       </thead>
                       <tbody>
-                        {shown.map((fund) => (
+                        {orderedFunds.map((fund) => (
                           <tr key={fund.ticker}>
                             <th scope="row">
                               {/* The fund's page is a generated static document. */}

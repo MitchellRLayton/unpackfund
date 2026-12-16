@@ -136,6 +136,15 @@ export interface PortfolioFee {
   suppressed: boolean;
 }
 
+/** Money in one share class of one fund, as a fraction of the whole portfolio. */
+export interface FeePosition {
+  /** The published ticker, which the fund document is looked up by. */
+  fund: string;
+  /** The class the money is in, whose fee is read. */
+  classTicker: string;
+  weight: number;
+}
+
 /**
  * D4. `fundWeights` is each fund's share of the whole portfolio (series ticker → fraction),
  * `classes` the class each fund was entered as. Stocks and cash are not in `fundWeights`,
@@ -150,20 +159,40 @@ export function portfolioFee(
   classes: Record<string, string>,
   documents: ReadonlyMap<string, FundDocument>,
 ): PortfolioFee | null {
+  return positionsFee(
+    Object.entries(fundWeights).map(([fund, weight]) => ({
+      fund,
+      classTicker: classes[fund] ?? fund,
+      weight,
+    })),
+    documents,
+  );
+}
+
+/**
+ * D4 over positions rather than funds, for money that sits in two classes of one fund (a
+ * blend of two mixes). Each position is read at its own class's fee; `funds` and `counted`
+ * still count funds, and a fund is counted only when all its money has a countable fee.
+ */
+export function positionsFee(
+  positions: readonly FeePosition[],
+  documents: ReadonlyMap<string, FundDocument>,
+): PortfolioFee | null {
   let total = 0;
   let known = 0;
   let weighted = 0;
-  let funds = 0;
-  let counted = 0;
-  for (const [ticker, weight] of Object.entries(fundWeights)) {
+  const funds = new Set<string>();
+  const uncounted = new Set<string>();
+  for (const { fund, classTicker, weight } of positions) {
     if (!(weight > 0)) continue;
-    funds += 1;
+    funds.add(fund);
     total += weight;
-    const figure = feeFigure(documents.get(ticker), classes[ticker] ?? ticker);
+    const figure = feeFigure(documents.get(fund), classTicker);
     if (figure?.countable) {
-      counted += 1;
       known += weight;
       weighted += weight * figure.value;
+    } else {
+      uncounted.add(fund);
     }
   }
   if (total <= 0) return null;
@@ -173,8 +202,8 @@ export function portfolioFee(
   return {
     average: !suppressed && known > 0 ? weighted / known : null,
     knownPct,
-    counted,
-    funds,
+    counted: funds.size - uncounted.size,
+    funds: funds.size,
     suppressed,
   };
 }

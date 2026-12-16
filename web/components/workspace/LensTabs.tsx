@@ -78,41 +78,6 @@ function renderLens(model: WorkspaceModel) {
   }
 }
 
-/**
- * Which edges of a scroll container are hiding something.
- *
- * The strip hides its native scrollbar (a five-tab row with a visible bar at the right
- * end reads as a broken control, and on Windows the bar takes layout space), so the only
- * signal that there is more to the right is a fade. A fade that is always on would lie
- * when the tabs fit, so it is measured.
- */
-function useOverflow(ref: React.RefObject<HTMLElement | null>) {
-  const [edges, setEdges] = useState({ left: false, right: false });
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const update = () => {
-      const left = element.scrollLeft > 1;
-      const right = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
-      setEdges((previous) =>
-        previous.left === left && previous.right === right ? previous : { left, right },
-      );
-    };
-    update();
-    element.addEventListener("scroll", update, { passive: true });
-    const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
-    observer?.observe(element);
-    return () => {
-      element.removeEventListener("scroll", update);
-      observer?.disconnect();
-    };
-  }, [ref]);
-
-  return edges;
-}
-
 export function LensTabs({
   model,
   metrics,
@@ -124,14 +89,11 @@ export function LensTabs({
   disabled?: boolean;
 }) {
   const stripRef = useRef<HTMLDivElement | null>(null);
-  const dockRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [docked, setDocked] = useState(false);
   /**
-   * The Markets tooltip. It lives on the strip's wrapper rather than inside the tab
-   * because the strip is a horizontal scroll container, and an absolutely positioned
-   * child of a scroll container is clipped by it — the tooltip would be cut off at the
-   * tab's own edge. `left` is the tab's offset within the wrapper.
+   * The Markets tooltip. It lives on the strip's wrapper and clamps its left offset to
+   * the strip's width so it stays inside narrow viewports.
    */
   const [tip, setTip] = useState<{ left: number; text: string } | null>(null);
   const slot = useTopbarSlot();
@@ -141,8 +103,12 @@ export function LensTabs({
     () => new Map(metrics.map((metric) => [metric.id, metric])),
     [metrics],
   );
-  const stripEdges = useOverflow(stripRef);
-  const dockEdges = useOverflow(dockRef);
+
+  const showTip = useCallback((target: HTMLElement, text: string) => {
+    const wrapWidth = stripRef.current?.clientWidth ?? 0;
+    const maxLeft = wrapWidth > 0 ? Math.max(0, wrapWidth - 260) : target.offsetLeft;
+    setTip({ left: Math.min(target.offsetLeft, maxLeft), text });
+  }, []);
 
   /**
    * Dock when the strip has gone under the top bar.
@@ -168,30 +134,6 @@ export function LensTabs({
     observer.observe(strip);
     return () => observer.disconnect();
   }, []);
-
-  /**
-   * Keep the selected tab in view inside the strip.
-   *
-   * Five tabs carrying numbers and sub-labels are wider than the results column, so the
-   * strip scrolls. Without this, choosing "Data Quality" from the docked bar and then
-   * scrolling back up leaves the strip showing Companies, with the selected tab off the
-   * right edge — a tablist whose selection you cannot see. It moves the strip's own
-   * `scrollLeft`, never the page's.
-   */
-  useEffect(() => {
-    const strip = stripRef.current;
-    if (!strip) return;
-    const tab = strip.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!tab) return;
-    const left = tab.offsetLeft;
-    const right = left + tab.offsetWidth;
-    if (left < strip.scrollLeft) strip.scrollLeft = left;
-    else if (right > strip.scrollLeft + strip.clientWidth) {
-      strip.scrollLeft = right - strip.clientWidth;
-    }
-    // `metrics` is a dependency because the tabs grow when the ledger arrives: run once
-    // on mount and the strip is still five 130px tabs with nothing to scroll.
-  }, [model.lens, metrics]);
 
   /**
    * A docked tab switches the lens and puts the reader at the top of the new panel.
@@ -237,13 +179,6 @@ export function LensTabs({
     };
   };
 
-  const fade = (edges: { left: boolean; right: boolean }): string | undefined => {
-    if (edges.left && edges.right) return "both";
-    if (edges.right) return "right";
-    if (edges.left) return "left";
-    return undefined;
-  };
-
   const dock =
     slot === null
       ? null
@@ -256,9 +191,7 @@ export function LensTabs({
             inert={docked ? undefined : true}
           >
             <div
-              ref={dockRef}
               className={styles.dockTabs}
-              data-fade={fade(dockEdges)}
               role="tablist"
               aria-label="Lenses"
               aria-describedby={disabled ? DISABLED_NOTE_ID : undefined}
@@ -281,7 +214,7 @@ export function LensTabs({
                     onClick={() => selectDocked(tab.id)}
                     onKeyDown={move(index)}
                   >
-                    {tab.label}
+                    <span className={styles.dockLabel}>{tab.label}</span>
                     {selected && (metric?.dockValue ?? metric?.value) ? (
                       <span className={styles.dockValue}>
                         {" "}
@@ -342,7 +275,7 @@ export function LensTabs({
 
   return (
     <section className="stack">
-      <div className={styles.stripWrap} data-fade={fade(stripEdges)}>
+      <div className={styles.stripWrap}>
         <div
           ref={stripRef}
           id={STRIP_ID}
@@ -372,13 +305,13 @@ export function LensTabs({
                 onKeyDown={move(index)}
                 onMouseEnter={(event) => {
                   if (metric?.tip) {
-                    setTip({ left: event.currentTarget.offsetLeft, text: metric.tip });
+                    showTip(event.currentTarget, metric.tip);
                   }
                 }}
                 onMouseLeave={() => setTip(null)}
                 onFocus={(event) => {
                   if (metric?.tip) {
-                    setTip({ left: event.currentTarget.offsetLeft, text: metric.tip });
+                    showTip(event.currentTarget, metric.tip);
                   }
                 }}
                 onBlur={() => setTip(null)}

@@ -188,7 +188,7 @@ describe("one side only", () => {
 function headline() {
   return screen.getByText(
     (_, el) =>
-      el?.tagName === "P" && /^These mixes overlap by/.test(el.textContent ?? ""),
+      el?.tagName === "P" && /^VOO and VTI overlap by/.test(el.textContent ?? ""),
   );
 }
 
@@ -199,11 +199,16 @@ describe("a whole comparison", () => {
 
     const sentence = headline();
     // Σ min: XYL 0.20 + CB 0.10 + TSM 0.20 = 50.00% of each mix.
-    expect(sentence.textContent).toBe("These mixes overlap by 50.00%.");
+    // Breadth: 1/HHI is 1/0.34 = 2.94 for VOO and 1/0.28 = 3.57 for VTI, 1.21× apart.
+    expect(sentence.textContent).toBe(
+      "VOO and VTI overlap by 50.00% (high), and VTI is 1.2× broader.",
+    );
     // C-07: one dotted line, K shared of U companies · Covered: A, B · Oldest holdings.
     const meta = screen.getByText(/3 shared of 5 companies/);
-    expect(meta.textContent).toContain("Covered: A");
+    expect(meta.textContent).toContain("Covered: VOO 100.00%, VTI 100.00%");
     expect(meta.textContent).toContain("Oldest holdings Jun 30, 2026");
+    // ½ Σ |wA − wB| = ½ (0.3 + 0.3 + 0 + 0.2 + 0.2).
+    expect(meta.textContent).toContain("Active share 50.00%");
   });
 
   it("partitions the companies between the three tabs", () => {
@@ -272,8 +277,12 @@ describe("a whole comparison", () => {
     expect(bars[0]?.getAttribute("aria-label")).toContain("10.00% Developed ex-US");
     expect(bars[0]?.getAttribute("aria-label")).toContain("20.00% Emerging");
 
-    // OD-04: compact labels in the table, the convention named once in the chip.
-    const us = within(markets).getByRole("row", { name: /^US/ });
+    // OD-04: compact labels in the table, the convention named once in the chip. The
+    // panel's other table lists countries, where the United States is a row too.
+    const tiers = within(markets).getByRole("table", {
+      name: /^Market split comparison/,
+    });
+    const us = within(tiers).getByRole("row", { name: /^US/ });
     expect(us.textContent).toContain("70.00%");
     // Visa's Cayman domicile is the United States, not a fourth bucket: Mix B is
     // 20% Xylem + 20% Visa.
@@ -514,6 +523,8 @@ describe("the order of a mix", () => {
       [{ ticker: "VXUS", weight_bp: 10000 }],
     );
     render(<CompareSurface />);
+    // Two whole mixes fold into one line; the builders are behind "Edit mixes".
+    fireEvent.click(screen.getByRole("button", { name: "Edit mixes" }));
 
     const labels = (label: string) =>
       (
@@ -569,6 +580,7 @@ describe("the order of a mix", () => {
     );
 
     render(<CompareSurface />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit mixes" }));
 
     expect(
       within(screen.getByRole("region", { name: "Mix A" })).getByText("Aug 31, 2026"),

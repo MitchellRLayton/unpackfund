@@ -56,6 +56,7 @@ import {
   formatDateLong,
   formatWeightBp,
 } from "@/lib/format";
+import { parsePaste, previewCounts, previewPaste, type PasteLine } from "@/lib/paste";
 import { useReorderList, type ReorderList } from "@/lib/use-reorder";
 import { rankFunds, rankStocks } from "@/lib/search";
 import { useCatalogue, useCompanyIndex, useTickers } from "@/lib/use-release";
@@ -66,7 +67,6 @@ import { InfoTip } from "@/components/feedback/InfoTip";
 import { Term } from "@/components/prose/Term";
 
 import { EXAMPLE_LABEL, isExamplePortfolio } from "./example";
-import { parsePaste, previewCounts, previewPaste, type PasteLine } from "./paste";
 import { scaleToWhole } from "./total";
 import styles from "./Workspace.module.css";
 

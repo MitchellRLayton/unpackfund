@@ -247,8 +247,19 @@ def fetch_json(url: str, **kwargs) -> dict:
         raise SecError(f"not JSON: {url}") from error
 
 
+def pad_cik(cik: str | int) -> str:
+    """One CIK spelling for every index and URL: ten digits, zero-padded.
+
+    CIKs arrive both raw (``1728683``, from discovered filings) and padded
+    (``0001728683``, from the SEC ticker file). An index keyed on the raw string
+    splits one registrant into two walks, and the second walk cannot see the
+    filings the first already remembered.
+    """
+    return f"{int(str(cik).strip()):010d}"
+
+
 def submissions_url(cik: str | int) -> str:
-    return f"https://data.sec.gov/submissions/CIK{int(cik):010d}.json"
+    return f"https://data.sec.gov/submissions/CIK{pad_cik(cik)}.json"
 
 
 def primary_doc_url(cik: str | int, accession: str) -> str:

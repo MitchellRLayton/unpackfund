@@ -1,0 +1,77 @@
+/* ---- Shared linked highlighting for discrete bars, legends, and tables ---- */
+
+/* A lit segment grows past the track, so the track stops clipping it. */
+.linkedBar {
+  overflow: visible;
+}
+
+.linkedSeg {
+  cursor: pointer;
+  border-inline-end: 1px solid var(--surface);
+  transition:
+    transform 160ms ease-out,
+    opacity 160ms ease-out;
+}
+
+.linkedSeg:last-child {
+  border-inline-end: 0;
+}
+
+.linkedSeg[data-lit="true"] {
+  transform: scaleY(1.3);
+}
+
+.linkedSeg[data-dim="true"] {
+  opacity: 0.3;
+}
+
+.legendButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  min-height: 1.75rem;
+  padding: 0.15rem 0.6rem;
+  font: inherit;
+  color: var(--graphite);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.legendButton[data-lit="true"] {
+  color: var(--ink);
+  background: var(--wash);
+  border-color: var(--rule-strong);
+}
+
+.legendButton[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.readout {
+  min-height: 1.5em;
+  margin: 0;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.linkedRow[data-lit="true"] > * {
+  background: var(--wash);
+}
+
+.rowKey {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .linkedSeg {
+    transition: none;
+  }
+
+  .linkedSeg[data-lit="true"] {
+    transform: none;
+  }
+}

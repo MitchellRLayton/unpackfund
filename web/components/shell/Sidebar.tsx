@@ -25,6 +25,7 @@ import { usePathname } from "next/navigation";
 import { NAV, matches } from "@/lib/nav";
 import { useKnownRelease } from "@/lib/use-release";
 
+import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { SearchPalette } from "./SearchPalette";
 
@@ -48,11 +49,9 @@ export function Sidebar({
   return (
     <aside className="app-sidebar" id="app-nav" popover="auto" aria-label="Site">
       <div className="app-sidebar__head">
-        <Link className="app-sidebar__brand" href="/">
+        <Link className="app-sidebar__brand" href="/" aria-label="UnpackFund">
+          <BrandMark className="app-sidebar__brand-icon" />
           <span className="app-sidebar__brand-full">UnpackFund</span>
-          <span className="app-sidebar__brand-mark" aria-hidden="true">
-            UF
-          </span>
         </Link>
         {onToggle ? (
           <button

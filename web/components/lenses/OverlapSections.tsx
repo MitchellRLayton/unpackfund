@@ -191,15 +191,19 @@ export function feeWords(pair: OverlapPair<PairLine>): string | null {
   )} (difference ${formatFeePct(spread)} a year)`;
 }
 
+/**
+ * A document load, not `Link`: a client-side route change writes history without a
+ * fragment event, so `/compare` would read the portfolio this page had cached.
+ */
 function CompareLink({ pair }: { pair: OverlapPair<PairLine> }) {
   return (
-    <Link className={`small ${styles.compare}`} href={pair.compareHref}>
+    <a className={`small ${styles.compare}`} href={pair.compareHref}>
       Compare <span aria-hidden="true">→</span>
       <span className="visually-hidden">
         {" "}
         {pair.row.a} with {pair.row.b}
       </span>
-    </Link>
+    </a>
   );
 }
 

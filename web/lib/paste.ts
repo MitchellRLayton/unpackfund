@@ -24,12 +24,19 @@
  * Whether a symbol *exists* is not this module's question: that is
  * `lib/holdings.resolveEntry`'s, one line at a time, against the release. This module
  * only turns text into a key and an amount.
+ *
+ * **One module, two surfaces.** The Portfolio page and Compare both take a pasted list,
+ * and they accept the same syntax because a visitor's list does not change when they
+ * change page. What differs is what each surface can hold — Compare is funds only, and
+ * has no dollars toggle — so `previewPaste` takes `PreviewOptions` and the *refusal copy*
+ * changes with it. A surface never offers a line it cannot write, and never tells the
+ * reader to use a control that is not on their page.
  */
 
-import { formatCents, formatWeightBp } from "@/lib/format";
-import { classifyInput } from "@/lib/holdings";
-import { bpToCents } from "@/lib/portfolio-weights";
-import { CASH_KEY, FULL_ALLOCATION_BP, type EntryMode } from "@/lib/types";
+import { formatCents, formatWeightBp } from "./format";
+import { classifyInput } from "./holdings";
+import { bpToCents } from "./portfolio-weights";
+import { CASH_KEY, FULL_ALLOCATION_BP, type EntryMode } from "./types";
 
 /**
  * The ceiling one row may carry in dollars, mirroring the store's own (`use-portfolio`
@@ -176,6 +183,21 @@ export function parsePaste(text: string): PasteRow[] {
 }
 
 /**
+ * What a surface can hold, which decides what its preview refuses.
+ *
+ * The defaults are the Portfolio page's, so a caller that says nothing gets exactly the
+ * behaviour it had before this type existed. Compare passes both `false` and gets a
+ * refusal sentence written for the page it is on: a page with no dollars toggle must not
+ * tell the reader to use one, and a page that compares funds must not offer cash a row.
+ */
+export interface PreviewOptions {
+  /** Whether `cash` / `cash position` lines are accepted (Portfolio: true, Compare: false). */
+  allowCash?: boolean;
+  /** Whether a dollars toggle exists on this surface (Portfolio: true, Compare: false). */
+  allowDollars?: boolean;
+}
+
+/**
  * The amount a row will write, in the portfolio's own unit, or the reason it cannot.
  *
  * Percentage mode refuses a dollar amount (see rule 2 in the module comment); dollar
@@ -186,7 +208,18 @@ export function parsePaste(text: string): PasteRow[] {
 function amountIn(
   row: PasteRow,
   mode: EntryMode,
+  options: PreviewOptions,
 ): { amount: number } | { problem: string } {
+  // Cash is refused here, in the live preview, rather than surviving to the submit and
+  // failing there: a line the button offered to add and then refused is the worst of both.
+  // It is answered *before* a line's own parse problem, because on a surface with no cash
+  // row the refusal is the whole answer: `cash $10,000` and two `cash` lines would
+  // otherwise report an amount or a duplicate for a holding that can never be written.
+  // The reason is `holdings.resolveEntry`'s (`allowCash: false`), condensed to the one
+  // line a preview row has room for.
+  if (row.isCash && options.allowCash === false) {
+    return { problem: "Cash cannot be compared: a comparison is between funds." };
+  }
   if (row.problem) return { problem: row.problem };
   if (row.percent !== null) {
     const bp = Math.round(row.percent * 100);
@@ -195,9 +228,14 @@ function amountIn(
   if (row.cents !== null) {
     if (mode === "bp") {
       return {
-        problem: `A dollar amount needs dollar mode: what share of 100% is ${formatCents(
-          row.cents,
-        )}? Switch the toggle to dollars to add it.`,
+        problem:
+          options.allowDollars === false
+            ? `Compare uses percentages only: what share of 100% is ${formatCents(
+                row.cents,
+              )}? Enter a percentage instead.`
+            : `A dollar amount needs dollar mode: what share of 100% is ${formatCents(
+                row.cents,
+              )}? Switch the toggle to dollars to add it.`,
       };
     }
     return { amount: row.cents };
@@ -206,9 +244,13 @@ function amountIn(
 }
 
 /** What the preview shows, line by line, before anything is written. */
-export function previewPaste(rows: readonly PasteRow[], mode: EntryMode): PasteLine[] {
+export function previewPaste(
+  rows: readonly PasteRow[],
+  mode: EntryMode,
+  options: PreviewOptions = {},
+): PasteLine[] {
   return rows.map((row) => {
-    const resolved = amountIn(row, mode);
+    const resolved = amountIn(row, mode, options);
     const label = row.isCash ? "Cash" : row.key;
     if ("problem" in resolved) {
       return {

@@ -9,8 +9,8 @@ replace.
 The operator restated the principles on 2026-11-18; they are kept here, short, so a session building any control reads
 them. Colour values are **not** repeated: `app/globals.css` is the only record (a pasted hex table from the first design
 thread is a generation behind it), and later threads superseded three details — the interface and headings now use the
-"cozy modern" faces (Fraunces for headings, Plus Jakarta Sans for the interface, Newsreader for long reading), coral
-`#f18b71` is the favicon's accent and not a UI colour, and the diversification bands are a five-step ramp that is always
+"cozy modern" faces (Fraunces for headings, Plus Jakarta Sans for the interface, Newsreader for long reading), the brand
+identity is the Forest & Emerald Stacked Cascade (`--brand-primary` / `--brand-accent` / `--brand-wordmark`), and the diversification bands are a five-step ramp that is always
 printed with its label.
 
 1. **Answer first:** every view opens with one sentence that includes a number.
@@ -232,6 +232,20 @@ from its size. Two measured constraints shaped the values:
 `web/lib/theme.test.ts` holds both floors in both schemes, and `pipeline/tests/test_fund_pages_size.py` holds the page's
 half: every band draws its own segment class, the legend swatch reuses it, and a computed bar still prints every name
 and number. Colour is reinforcement in both — remove it and the page still reads.
+
+### Company size on `/compare` (standardized 2026-12-03, reversing D-0032)
+
+The Company size bar on `/compare`, and the Blend Lab's size bar, use the same five-hue `--band-giant` … `--band-micro` ramp as `/x` and `/f/*` (all five steps clear the 3:1 and 28 dE floors in `web/lib/theme.test.ts` in both light and dark schemes). The earlier one-blue experiment (`D-0032`) was reversed on 2026-12-03 so every Company size and Markets surface uses one palette.
+
+### Linked highlighting and sorting
+
+Shared across `/compare`, `/x` (`Markets` and `Company size`), `/c` (`CompanyDetail`), and `/design` via `web/components/charts/`:
+
+- The legend buttons are the keyboard and touch control for a lit key; bar segments also answer a pointer. A lit
+  segment grows and the others dim; only `transform` and `opacity` move, and reduced motion drops both movements.
+- Tables open in their natural computed order (`aria-sort="none"`) and sort when a column button is activated.
+- Overlap anatomy draws each mix in three parts: shared weight in ink, extra weight in shared companies in the mix's
+  fund colour, and companies only that mix holds as an outlined tint of it.
 
 **Row shading (operator's instruction, 2026-11-02).** A company the visitor holds as a stock, not only through a fund, gets
 a pastel light-purple row — quiet enough that the numbers still lead, distinct enough to find the single-stock positions at
@@ -581,7 +595,7 @@ otherwise.
   over a working automatic setting would be a second place to get the theme wrong.
 - [`open`] **Fund-count cap in the builder.** No cap is enforced on day 3; 10–12 funds is the design assumption (plan
   §4.2) and the aggregation is fast enough that a cap would be a product decision, not a technical one.
-- [`open`] **The wordmark, favicon, and social card.** The header wordmark is text. Nothing else is designed.
+- **The wordmark and favicon** use the Forest & Emerald Stacked Cascade mark (`components/shell/BrandMark.tsx`, `app/icon.svg`, `public/favicon.svg`) paired with the geometric sans wordmark. The social card (`public/og.png`) stays calm typographic ink on paper.
 
 ## What is deliberately absent
 

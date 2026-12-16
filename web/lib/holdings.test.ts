@@ -199,6 +199,22 @@ describe("resolveEntry", () => {
     });
   });
 
+  it("keeps the class on a funds-only page too, and says the row keeps the first", async () => {
+    // Compare since 2026-12-03: it keeps the class, so it makes the builder's promise.
+    lookup.resolveAlias.mockResolvedValue("VOO");
+    const page = { ...ctx, allowSecurities: false, allowCash: false };
+    await expect(resolveEntry("VFIAX", page)).resolves.toMatchObject({
+      ok: true,
+      key: "VOO",
+      cls: "VFIAX",
+      body: "VFIAX is a share class of VOO, so the holdings are the same.",
+    });
+    await expect(resolveEntry("VFINX", page, ["VOO"])).resolves.toMatchObject({
+      ok: false,
+      body: "One row per fund: the row keeps the class it was entered as. Set its amount instead of adding it twice.",
+    });
+  });
+
   it("carries no class when the published ticker itself is typed", async () => {
     const decision = await resolveEntry("VOO", ctx);
     expect(decision).toMatchObject({ ok: true, kind: "fund", key: "VOO" });

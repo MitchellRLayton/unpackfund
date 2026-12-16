@@ -20,6 +20,11 @@
  *   a portfolio with none is still v3, byte for byte, so every existing link and every
  *   class-less link stays readable by an older bundle. A v3 payload with a fourth
  *   element is refused, never half-read.
+ * - **v5** v2 with an optional third element on a fund, the share class the visitor typed:
+ *   `{"a": [["VOO", 10000, "VFIAX"]], "b": […]}` (ADR-0030, 2026-12-03). **Written only when
+ *   a fund in a two-sided comparison carries a class**: without one the link is still v2,
+ *   byte for byte. A one-sided comparison with a class is a portfolio with a class, so it is
+ *   written as v4. A v2 payload with a third element is refused, never half-read.
  * - **v3** `[mode, [[kind, key, amount], …]]` — the portfolio gained direct
  *   holdings, cash, and a dollars-vs-percent toggle (ADR-0014; operator decision
  *   2026-11-01). The **mode is part of the link**: a `$` portfolio stores cents and
@@ -27,7 +32,7 @@
  *   silently multiply every weight by 100.
  *
  * v1 and v2 still decode, forever, into the fund-only portfolio they always meant.
- * Nothing is ever re-encoded into an older version.
+ * `/compare` goes on writing them for comparisons that carry no class.
  *
  * **The array order is the visitor's order.** The builder used to sort entries by
  * kind and key on both encode and decode, so a portfolio came back alphabetical and
@@ -55,6 +60,8 @@ export const CLASS_VERSION = "v4";
 export const LEGACY_VERSION = "v1";
 /** Two portfolios, funds only. Read, and still written by `/compare`. */
 export const COMPARE_VERSION = "v2";
+/** v2 plus the share class a fund was typed as. Written only when a fund has one. */
+export const COMPARE_CLASS_VERSION = "v5";
 export const MAX_FRAGMENT_CHARS = 2000;
 
 /** A `$` portfolio is capped at $100bn of entries; nobody's list is longer. */
@@ -234,14 +241,18 @@ function decodePayload(payload: string): unknown {
   }
 }
 
-/** Legacy v1 payload: `[[ticker, weight_bp], …]`, funds only. */
-function parseLegacyEntries(values: unknown): PortfolioEntry[] | null {
+/**
+ * A funds-only list, `[[ticker, weight_bp], …]`: the v1 payload and each side of v2. Under
+ * v5 a fund may carry a third element, the class it was typed as.
+ */
+function parseFundList(values: unknown, allowClass = false): PortfolioEntry[] | null {
   if (!Array.isArray(values)) return null;
   const seen = new Set<string>();
   const entries: PortfolioEntry[] = [];
   for (const value of values) {
-    if (!Array.isArray(value) || value.length !== 2) return null;
-    const [ticker, weightBp] = value;
+    if (!Array.isArray(value)) return null;
+    if (value.length !== 2 && !(allowClass && value.length === 3)) return null;
+    const [ticker, weightBp, cls] = value;
     if (typeof ticker !== "string" || !TICKER_RE.test(ticker)) return null;
     if (
       typeof weightBp !== "number" ||
@@ -253,16 +264,35 @@ function parseLegacyEntries(values: unknown): PortfolioEntry[] | null {
     }
     if (seen.has(ticker)) return null;
     seen.add(ticker);
-    entries.push({ kind: "fund", key: ticker, amount: weightBp });
+    if (value.length === 2) {
+      entries.push({ kind: "fund", key: ticker, amount: weightBp });
+      continue;
+    }
+    if (typeof cls !== "string" || !TICKER_RE.test(cls) || cls === ticker) return null;
+    entries.push({ kind: "fund", key: ticker, amount: weightBp, cls });
   }
   return entries;
+}
+
+/** One fund of a comparison, keeping the class it was typed as when it has one. */
+function fundWeight(entry: PortfolioEntry, weightBp: number): FundWeight {
+  const weight = { ticker: entry.key, weight_bp: weightBp };
+  return entry.cls === undefined ? weight : { ...weight, cls: entry.cls };
+}
+
+/** A comparison's funds as portfolio entries, the class carried across. */
+export function fundEntries(weights: readonly FundWeight[]): PortfolioEntry[] {
+  return weights.map(({ ticker, weight_bp, cls }) => {
+    const entry: PortfolioEntry = { kind: "fund", key: ticker, amount: weight_bp };
+    return cls === undefined ? entry : { ...entry, cls };
+  });
 }
 
 /** The fund-only view of a portfolio, which is what `/compare` renders. */
 export function fundWeights(portfolio: Portfolio): FundWeight[] {
   const funds = portfolio.entries.filter((entry) => entry.kind === "fund");
   if (portfolio.mode === "bp") {
-    return funds.map((entry) => ({ ticker: entry.key, weight_bp: entry.amount }));
+    return funds.map((entry) => fundWeight(entry, entry.amount));
   }
   const total = totalAmount(portfolio.entries);
   if (total <= 0) return [];
@@ -273,15 +303,12 @@ export function fundWeights(portfolio: Portfolio): FundWeight[] {
     total,
     targetBp,
   );
-  return funds.map((entry, index) => ({
-    ticker: entry.key,
-    weight_bp: bps[index] ?? 0,
-  }));
+  return funds.map((entry, index) => fundWeight(entry, bps[index] ?? 0));
 }
 
 /**
- * Accepts a raw hash (`#v3.…`, `#v2.…`, `#v1.…`) or a bare fragment and returns
- * the portfolio plus both comparison sides.
+ * Accepts a raw hash (`#v1.…` to `#v5.…`) or a bare fragment and returns the portfolio
+ * plus both comparison sides.
  */
 export function decodeComparison(hash: string): CompareDecodeResult {
   const head = split(hash);
@@ -316,7 +343,7 @@ export function decodeComparison(hash: string): CompareDecodeResult {
   if (head.version === LEGACY_VERSION) {
     const payload = decodePayload(head.payload);
     if (payload === undefined) return { ok: false, reason: "malformed" };
-    const entries = parseLegacyEntries(payload);
+    const entries = parseFundList(payload);
     if (!entries) return { ok: false, reason: "invalid-entry" };
     if (entries.length === 0) return { ok: false, reason: "empty" };
     const portfolio: Portfolio = { mode: "bp", entries };
@@ -330,7 +357,7 @@ export function decodeComparison(hash: string): CompareDecodeResult {
     };
   }
 
-  if (head.version !== COMPARE_VERSION) {
+  if (head.version !== COMPARE_VERSION && head.version !== COMPARE_CLASS_VERSION) {
     return { ok: false, reason: "unknown-version" };
   }
 
@@ -338,8 +365,9 @@ export function decodeComparison(hash: string): CompareDecodeResult {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return { ok: false, reason: "malformed" };
   }
-  const a = parseLegacyEntries(parsed.a ?? []);
-  const b = parseLegacyEntries(parsed.b ?? []);
+  const allowClass = head.version === COMPARE_CLASS_VERSION;
+  const a = parseFundList(parsed.a ?? [], allowClass);
+  const b = parseFundList(parsed.b ?? [], allowClass);
   if (!a || !b) return { ok: false, reason: "invalid-entry" };
   // Either side may be empty: `/compare` starts with nothing and lets a visitor fill
   // B first. Only a link with no funds on either side is the empty view.
@@ -367,8 +395,9 @@ export function decodePortfolio(hash: string): DecodeResult {
 }
 
 /**
- * The comparison hash. `/compare` is a funds-only surface, so its links stay v2 —
- * a v2 link opened on `/x` shows side A, and both are funds at basis points.
+ * The comparison hash. `/compare` is a funds-only surface at basis points, and a link
+ * opened on `/x` shows side A. Without a share class it is v1 or v2, as it always was;
+ * with one it is v4 (one side) or v5 (two).
  */
 export function encodeComparison(a: FundWeight[], b: FundWeight[]): string {
   // No sorting, for the same reason `encodePortfolio` has none: the order is the
@@ -376,12 +405,18 @@ export function encodeComparison(a: FundWeight[], b: FundWeight[]): string {
   // the funds the moment it wrote the link — a list typed VTI, VXUS, BND came back
   // BND, VTI, VXUS on the next render, and the two pages disagreed about whether
   // order is data. It is (see the header), so the comparison keeps it too.
-  const sideA = a.map((entry) => [entry.ticker, entry.weight_bp]);
-  const sideB = b.map((entry) => [entry.ticker, entry.weight_bp]);
+  const withClass = [...a, ...b].some((entry) => entry.cls !== undefined);
+  const tuple = ({ ticker, weight_bp, cls }: FundWeight) =>
+    cls === undefined ? [ticker, weight_bp] : [ticker, weight_bp, cls];
+  const sideA = a.map(tuple);
+  const sideB = b.map(tuple);
   if (sideB.length === 0) {
-    return `${LEGACY_VERSION}.${toBase64Url(JSON.stringify(sideA))}`;
+    return withClass
+      ? encodePortfolio({ mode: "bp", entries: fundEntries(a) })
+      : `${LEGACY_VERSION}.${toBase64Url(JSON.stringify(sideA))}`;
   }
-  return `${COMPARE_VERSION}.${toBase64Url(JSON.stringify({ a: sideA, b: sideB }))}`;
+  const version = withClass ? COMPARE_CLASS_VERSION : COMPARE_VERSION;
+  return `${version}.${toBase64Url(JSON.stringify({ a: sideA, b: sideB }))}`;
 }
 
 /** The URL to share: origin, path, and the fragment. No query, no shortener. */

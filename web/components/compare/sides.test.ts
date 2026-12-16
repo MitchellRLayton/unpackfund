@@ -91,3 +91,25 @@ describe("isSplitEvenly", () => {
     expect(isSplitEvenly([])).toBe(false);
   });
 });
+
+describe("the two buttons keep a fund's share class", () => {
+  const mix = [
+    { ticker: "VOO", weight_bp: 3_000, cls: "VFIAX" },
+    { ticker: "VTI", weight_bp: 1_000 },
+  ];
+
+  it("through Scale to 100%", () => {
+    // 3,000 and 1,000 of 4,000 are 7,500 and 2,500.
+    expect(scaleToWhole(mix)).toEqual([
+      { ticker: "VOO", weight_bp: 7_500, cls: "VFIAX" },
+      { ticker: "VTI", weight_bp: 2_500 },
+    ]);
+  });
+
+  it("through Split equally", () => {
+    expect(splitEvenly(mix)).toEqual([
+      { ticker: "VOO", weight_bp: 5_000, cls: "VFIAX" },
+      { ticker: "VTI", weight_bp: 5_000 },
+    ]);
+  });
+});

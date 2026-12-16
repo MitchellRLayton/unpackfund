@@ -223,6 +223,7 @@ OG_IMAGE = "/og.png"
 OG_IMAGE_WIDTH = 1200
 OG_IMAGE_HEIGHT = 630
 OG_IMAGE_ALT = "UnpackFund — see the companies behind your funds"
+THEME_COLOR = "#064E3B"
 
 
 def _social_meta(title: str, description: str, url: str) -> str:
@@ -237,6 +238,7 @@ def _social_meta(title: str, description: str, url: str) -> str:
     d = _esc(description)
     image = f"{SITE}{OG_IMAGE}"
     return (
+        f'<meta name="theme-color" content="{THEME_COLOR}">\n'
         f'<meta property="og:type" content="website">\n'
         f'<meta property="og:site_name" content="UnpackFund">\n'
         f'<meta property="og:title" content="{t}">\n'
@@ -1318,6 +1320,19 @@ def nav_block(model: dict, current: str) -> str:
     return f'<nav class="app-nav" aria-label="Sections">{"".join(groups)}</nav>'
 
 
+def _brand_mark() -> str:
+    """The Forest & Emerald Stacked Cascade brand mark SVG."""
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" '
+        'class="app-sidebar__brand-icon" fill="none" aria-hidden="true" focusable="false">'
+        '<rect x="3" y="3" width="28" height="28" rx="6" fill="#064E3B" />'
+        '<rect x="18" y="18" width="28" height="28" rx="6" fill="#10B981" />'
+        '<rect x="33" y="33" width="28" height="28" rx="6" fill="#FFFFFF" '
+        'stroke="#064E3B" stroke-width="2.5" />'
+        "</svg>"
+    )
+
+
 def sidebar(model: dict, release_id: str | None) -> str:
     """The sidebar, as a native popover so the drawer needs no JavaScript.
 
@@ -1340,9 +1355,9 @@ def sidebar(model: dict, release_id: str | None) -> str:
     return (
         '<aside class="app-sidebar" id="app-nav" popover="auto" aria-label="Site">'
         '<div class="app-sidebar__head">'
-        '<a class="app-sidebar__brand" href="/">'
-        '<span class="app-sidebar__brand-full">UnpackFund</span>'
-        '<span class="app-sidebar__brand-mark" aria-hidden="true">UF</span></a>'
+        '<a class="app-sidebar__brand" href="/" aria-label="UnpackFund">'
+        f"{_brand_mark()}"
+        '<span class="app-sidebar__brand-full">UnpackFund</span></a>'
         '<button type="button" class="app-sidebar__close" popovertarget="app-nav" '
         f'popovertargetaction="hide" aria-label="Close menu">{_icon(chrome["close"], None)}'
         "</button></div>"
