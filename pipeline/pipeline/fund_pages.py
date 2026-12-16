@@ -1648,6 +1648,10 @@ def render_page(
     swap_rows_unplaced = (
         int(exposure_block.get("swap_rows_unplaced") or 0) if exposure_block else 0
     )
+    unplaced_swap_bp = (
+        int(exposure_block.get("unplaced_notional_bp") or 0) if exposure_block else 0
+    )
+    has_unplaced_swaps = swap_rows_unplaced > 0 or unplaced_swap_bp > 0
     ticker = _esc(fund["ticker"])
     raw_name = fund["name"]
     name = _esc(raw_name)
@@ -1858,15 +1862,23 @@ def render_page(
     # only partly see describes our mapping, so it is the band that decides. A release
     # that publishes no metrics is the second case, and it says so rather than showing
     # three "not disclosed" cards under a heading that promises numbers.
+    uncovered = max(0.0, 100.0 - coverage)
     if band.show_metrics and metrics:
         if exposed:
+            rest_note = ""
+            if uncovered > 0:
+                rest_note = (
+                    " the rest is swaps we could not count by company and positions outside our "
+                    "mapping"
+                    if has_unplaced_swaps
+                    else " the rest is positions outside our mapping"
+                )
             metrics_note = (
                 "Concentration is the sum of squared weights — 0 means spread evenly, 1 means all "
                 "in one company. Same-size companies is how many equal-sized companies would be "
                 "spread the same way. Biggest 10 companies is the combined weight of its ten "
                 "largest. All three are computed from the "
-                f"{coverage:.1f}% of this fund's exposure that maps to a company; the rest is "
-                "swaps we could not count by company and positions outside our mapping."
+                f"{coverage:.1f}% of this fund's exposure that maps to a company{rest_note}."
             )
         else:
             metrics_note = f"""Concentration is the sum of squared weights — 0 means
@@ -2003,7 +2015,6 @@ def render_page(
               </table>
             </div>"""
 
-    uncovered = max(0.0, 100.0 - coverage)
     coverage_subject = "exposure" if exposed else "weight"
     if band.key == "full":
         band_sentence = (
@@ -2025,10 +2036,24 @@ def render_page(
             "figures are withheld rather than shown small."
         )
     if exposed:
-        coverage_tail = (
-            f"The other {uncovered:.1f}% is swaps the release could not count by company and "
-            "positions outside our mapping; cash backing the swaps is left out of these figures."
-        )
+        if uncovered > 0 and has_unplaced_swaps:
+            coverage_tail = (
+                f"The other {uncovered:.1f}% is swaps the release could not count by company and "
+                "positions outside our mapping; cash backing the swaps is left out of these "
+                "figures."
+            )
+        elif uncovered > 0:
+            coverage_tail = (
+                f"The other {uncovered:.1f}% is positions outside our mapping; cash backing the "
+                "swaps is left out of these figures."
+            )
+        elif has_unplaced_swaps:
+            coverage_tail = (
+                "Swaps the release could not count by company stay in the denominator; cash "
+                "backing the swaps is left out of these figures."
+            )
+        else:
+            coverage_tail = "Cash backing the swaps is left out of these figures."
     else:
         coverage_tail = (
             f"The other {uncovered:.1f}% is cash,\n"

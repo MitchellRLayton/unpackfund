@@ -342,3 +342,25 @@ def test_a_leveraged_swap_page_states_the_market_split_per_dollar_invested():
 
     assert "of the fund the release can place in a market" not in page
     assert "per dollar invested the release can place in a market" in page
+
+
+def test_an_exposed_page_with_no_unplaced_swaps_does_not_claim_unplaced_swaps():
+    page = _render(_swap_document())
+
+    assert "could not count by company" not in page
+    assert "Cash backing the swaps is left out of these figures." in page
+
+
+def test_an_exposed_page_with_unplaced_swaps_names_the_unplaced_gap():
+    document = _swap_document(coverage=90.0)
+    document["exposure"]["swap_rows_unplaced"] = 2
+    document["exposure"]["unplaced_notional_bp"] = 500
+    page = _render(document)
+
+    assert (
+        "the rest is swaps we could not count by company and positions outside our mapping"
+    ) in page
+    assert (
+        "The other 10.0% is swaps the release could not count by company and positions outside "
+        "our mapping; cash backing the swaps is left out of these figures."
+    ) in page
