@@ -72,7 +72,7 @@ def _mf_map() -> dict[str, tuple[str, str, str]]:
         if not symbol:
             continue
         out[symbol] = (
-            f"{int(row[index['cik']]):010d}",
+            sec.pad_cik(row[index["cik"]]),
             str(row[index["seriesId"]]).strip(),
             str(row[index["classId"]]).strip(),
         )
@@ -114,7 +114,7 @@ def _overrides() -> dict[str, tuple[str, str | None, str | None]]:
             continue
         series = (row.get("series_id") or "").strip() or None
         registrant = (row.get("registrant") or "").strip() or None
-        out[ticker] = (f"{int(row['cik']):010d}", series, registrant)
+        out[ticker] = (sec.pad_cik(row["cik"]), series, registrant)
     return out
 
 
@@ -244,7 +244,7 @@ def all_series(discovered: Mapping[str, "Discovered"] | None = None) -> list[Fun
         if not getattr(row, "symbol", None) or series_id in grouped:
             continue
         grouped[series_id] = {
-            "cik": row.cik,
+            "cik": sec.pad_cik(row.cik),
             "series": series_id,
             "symbols": [row.symbol],
             "source": "discovery",
@@ -261,7 +261,7 @@ def all_series(discovered: Mapping[str, "Discovered"] | None = None) -> list[Fun
         refs.append(
             FundRef(
                 ticker=ticker,
-                cik=str(entry["cik"]),
+                cik=sec.pad_cik(entry["cik"]),
                 series_id=entry["series"] or None,  # type: ignore[arg-type]
                 resolved_by=str(entry["source"]),
                 symbols=clean_symbols(symbols),

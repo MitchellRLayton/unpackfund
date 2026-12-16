@@ -79,6 +79,7 @@ class FoundFiling:
 
 
 def _remember(cik: str, accession: str, series: str | None, filing_date: str) -> None:
+    cik = sec.pad_cik(cik)
     _ACCESSION_SERIES[accession] = series
     _SERIES_INDEX.setdefault((cik, series or ""), (accession, filing_date))
 
@@ -126,6 +127,7 @@ def candidates(cik: str) -> list[dict]:
     thousands of N-PORTs per quarter, and without this cache every series re-read
     and re-sorted the same submissions document.
     """
+    cik = sec.pad_cik(cik)
     rows = [
         row
         for row in _submission_rows_cached(cik)
@@ -186,6 +188,7 @@ def index_registrant(cik: str, refs: Sequence[universe.FundRef]) -> int:
     Returns how many documents that took. Callers may run several registrants at
     once: the index is keyed by CIK, so two threads only ever write their own keys.
     """
+    cik = sec.pad_cik(cik)
     wanted = {
         ref.series_id or ""
         for ref in refs
@@ -207,7 +210,7 @@ def index_registrant(cik: str, refs: Sequence[universe.FundRef]) -> int:
             accession = row["accessionNumber"]
             if accession not in _ACCESSION_SERIES:
                 try:
-                    series_id = peek_series_id(
+                    _ACCESSION_SERIES[accession] = peek_series_id(
                         sec.fetch(sec.primary_doc_url(cik, accession))
                     )
                 except sec.SecError as error:
@@ -218,8 +221,11 @@ def index_registrant(cik: str, refs: Sequence[universe.FundRef]) -> int:
                     _throttled["count"] += 1
                     _throttled["last"] = str(error)
                     continue
-                _remember(cik, accession, series_id, row["filingDate"])
                 fetched += 1
+            # Record the binding even when the accession was peeked by an earlier walk:
+            # that walk may have keyed it on another CIK spelling, and without this the
+            # series stays "wanted" and can be remembered again against an older period.
+            _remember(cik, accession, _ACCESSION_SERIES[accession], row["filingDate"])
             wanted.discard(_ACCESSION_SERIES[accession] or "")
             if not wanted:
                 return fetched
@@ -247,7 +253,7 @@ def prefetch(
     """
     by_cik: dict[str, list[universe.FundRef]] = defaultdict(list)
     for ref in refs:
-        by_cik[ref.cik].append(ref)
+        by_cik[sec.pad_cik(ref.cik)].append(ref)
     order = sorted(by_cik.items(), key=lambda item: (-len(item[1]), item[0]))
     if not order:
         return {"registrants": 0, "documents": 0, "largest": 0}
@@ -284,12 +290,12 @@ def has_nport(cik: str, series_id: str) -> bool:
     filing at all is one the product cannot X-ray yet, which is different from one whose
     filing the build then refuses.
     """
-    return (cik, series_id) in _SERIES_INDEX
+    return (sec.pad_cik(cik), series_id) in _SERIES_INDEX
 
 
 def resolve(ref: universe.FundRef) -> FoundFiling:
     """The newest indexed filing for ``ref``, read from the document cache."""
-    key = (ref.cik, ref.series_id or "")
+    key = (sec.pad_cik(ref.cik), ref.series_id or "")
     remembered = _SERIES_INDEX.get(key)
     if remembered is None:
         index_registrant(ref.cik, [ref])
